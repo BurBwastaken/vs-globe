@@ -279,6 +279,7 @@ public class Curve : ModSystem, IRenderer
     /// </summary>
     public static string AddBendTo(string code, string name)
     {
+        code = DustCloud.SoftRim(code);
         if (code.Contains("bendGlobe(")) return code;
         string bent = Regex.Replace(code, @"(vec4\s+applyGlobalWarping\s*\(\s*vec4\s+worldPos\s*\)\s*\{.*?\n)(\s*)return worldPos;(\s*\})", "$1$2return bendGlobe(worldPos);$3", RegexOptions.Singleline);
         bent = name switch
@@ -292,7 +293,9 @@ public class Curve : ModSystem, IRenderer
             _ => bent,
         };
         bent = TallWorld.LessColdIn(bent);
-        return bent == code ? code : AtTheTop(bent, Function);
+        if (bent == code) return code;
+        string mist = name is "clouds" or "particlesquad" or "particlescube" ? "" : CeilingFog.Flat(ref bent);
+        return AtTheTop(bent, Function + mist);
     }
 
     /// <summary>
@@ -323,6 +326,8 @@ public class Curve : ModSystem, IRenderer
         if (__instance.HasUniform(DipUniform)) __instance.Uniform(DipUniform, dip);
         TallWorld.Send(__instance);
         Clouds.SendDepth(__instance);
+        CeilingFog.Send(__instance);
+        DustCloud.Send(__instance);
         OtherShaders.Send(__instance);
     }
 

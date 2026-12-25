@@ -469,7 +469,7 @@ public sealed class WideView
         shader.Uniform("turn", new Vec2f(1, 0));
         shader.Uniform("leftEnd", new Vec4f(0, 0, 1, 0));
         shader.Uniform("rightEnd", new Vec4f(0, 0, 1, 0));
-        shader.Uniform("sunk", 0f);
+        shader.Uniform("bandEnd", new Vec4f(0, 0, 1, 0));
         foreach (var key in drawing)
         {
             if (!squares.TryGetValue(key, out var square) || square.Mesh == null) continue;

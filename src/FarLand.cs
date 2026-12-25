@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using HarmonyLib;
 using OpenTK.Graphics.OpenGL;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
@@ -112,7 +113,7 @@ public class FarLand : ModSystem, IRenderer
     int reading, meshing;
     /// <summary>How many threads turn far land into something to draw.</summary>
     static readonly int Meshers = Math.Clamp(Environment.ProcessorCount / 4, 1, 4);
-    long lastSave, lastSlow;
+    long lastSave, lastSlow, lastEdge;
     float nearEdge, recentWarmth;
     FarPicture picture;
     /// <summary>On big planets: everything from where far land ends up to the horizon.</summary>
@@ -363,6 +364,11 @@ public class FarLand : ModSystem, IRenderer
             Save();
             Forget();
         }
+        if (now - lastEdge > (ClientSettings.ViewDistance > 768 ? 250 : 100))
+        {
+            FindEdge(Math.Min(0.5f, (now - lastEdge) / 1000f));
+            lastEdge = now;
+        }
         if (now - lastSlow > 500)
         {
             lastSlow = now;
@@ -396,9 +402,12 @@ public class FarLand : ModSystem, IRenderer
             double middleX = (x + 0.5) * size, middleZ = (z + 0.5) * size, nearest = double.MaxValue, furthest = 0;
             foreach (var view in ViewsOf(middleX, middleZ, cameraX, cameraZ, range + size))
             {
-                var (atX, atZ) = view.Step.To(middleX, middleZ);
+                var (atX, atZ) = view.To(middleX, middleZ);
                 if (view.Inside(atX, atZ) < -size * 0.75) continue;
-                double dx = Math.Abs(atX - cameraX), dz = Math.Abs(atZ - cameraZ);
+                // Measured before it is turned, when its sides are still straight
+                (atX, atZ) = view.Step.To(middleX, middleZ);
+                var (fromX, fromZ) = view.Swing.From(cameraX, cameraZ);
+                double dx = Math.Abs(atX - fromX), dz = Math.Abs(atZ - fromZ);
                 double near = Math.Sqrt(Math.Pow(Math.Max(0, dx - size / 2.0), 2) + Math.Pow(Math.Max(0, dz - size / 2.0), 2));
                 if (near >= nearest) continue;
                 nearest = near;
@@ -419,10 +428,10 @@ public class FarLand : ModSystem, IRenderer
     {
         // Within a part of the map all land comes into sight by the same few steps. Which lap is the closest only changes once along the
         // way around, so with some places on the way and both ends there is one for each step
-        var steps = new HashSet<Step> { default };
+        var steps = new HashSet<(Step, Swing)> { default };
         void From(double x, double z)
         {
-            foreach (var view in ViewsOf(x, z, cameraX, cameraZ, range)) steps.Add(view.Step);
+            foreach (var view in ViewsOf(x, z, cameraX, cameraZ, range)) steps.Add((view.Step, view.Swing));
         }
         const int places = 16;
         for (int i = 0; i <= places; i++)
@@ -435,9 +444,10 @@ public class FarLand : ModSystem, IRenderer
         if (Globe.Islands) foreach (bool north in new[] { true, false }) From(Globe.LidWest + Globe.Lid / 2.0, Globe.LidNorth(north) + Globe.Lid / 2.0);
         int size = FarSection.Blocks(FarSection.Levels - 1), wide = (Globe.Width + size - 1) / size, tall = (mapLength + size - 1) / size;
         var squares = new HashSet<(int, int)>();
-        foreach (var step in steps)
+        foreach (var (step, swing) in steps)
         {
-            var (x, z) = step.Back.To(cameraX, cameraZ);
+            var (besideX, besideZ) = swing.From(cameraX, cameraZ);
+            var (x, z) = step.Back.To(besideX, besideZ);
             int west = (int)Math.Max(0, Math.Floor((x - range) / size)), east = (int)Math.Min(wide - 1, Math.Floor((x + range) / size));
             int north = (int)Math.Max(0, Math.Floor((z - range) / size)), south = (int)Math.Min(tall - 1, Math.Floor((z + range) / size));
             for (int sz = north; sz <= south; sz++) for (int sx = west; sx <= east; sx++) squares.Add((sx, sz));
@@ -990,37 +1000,144 @@ public class FarLand : ModSystem, IRenderer
             var (outX, outZ) = step.Direction(OutX, OutZ);
             return new Cut(x, z, outX, outZ, Shore);
         }
+
+        public Cut Moved(Swing swing)
+        {
+            if (!Used || !swing.Used) return this;
+            var (x, z) = swing.To(X, Z);
+            return new Cut(x, z, OutX * swing.Cos - OutZ * swing.Sin, OutX * swing.Sin + OutZ * swing.Cos, Shore);
+        }
     }
 
-    /// <summary>One way to see the real land from the camera, and for land around a polar area where it ends.</summary>
+    /// <summary>Turns by any angle and then moves. Not used at all if it was never filled in.</summary>
+    public readonly record struct Swing(double Cos, double Sin, double X, double Z)
+    {
+        public bool Used => Cos != 0 || Sin != 0;
+        public (double X, double Z) To(double x, double z) => Used ? (x * Cos - z * Sin + X, x * Sin + z * Cos + Z) : (x, z);
+        public (double X, double Z) From(double x, double z) => Used ? ((x - X) * Cos + (z - Z) * Sin, (z - Z) * Cos - (x - X) * Sin) : (x, z);
+    }
+
+    /// <summary>
+    /// The same land can be seen in two ways, for example straight on and over the corner of a polar area. It is only drawn where it
+    /// is nearest, and is open sea in the other place. So where both lines say so: past Nearer the other one is nearer, and past
+    /// Shown the other one can be seen at all.
+    /// </summary>
+    public readonly record struct Twin(Cut Nearer, Cut Shown)
+    {
+        public double Inside(double x, double z) => Math.Max(Nearer.Inside(x, z), Shown.Used ? Shown.Inside(x, z) : double.MinValue);
+    }
+
+    /// <summary>
+    /// One way to see the real land from the camera, and for land around a polar area where it ends: on both sides, and at the band.
+    /// </summary>
     public readonly record struct View(Step Step, Cut Left = default, Cut Right = default)
     {
-        /// <summary>From 0 to 1: how much of it has to be under water, because it is in sight somewhere else already.</summary>
-        public float Sunk { get; init; }
-        public double Inside(double x, double z) => Math.Min(Left.Inside(x, z), Right.Inside(x, z));
+        /// <summary>What comes after the step, for a polar area that is turned towards you.</summary>
+        public Swing Swing { get; init; }
+        public Cut Band { get; init; }
+        /// <summary>The other ways to see the same land.</summary>
+        public Twin[] Twins { get; init; }
+        /// <summary>It belongs to a polar area, so it turns when you walk.</summary>
+        public bool Polar { get; init; }
+        public (double X, double Z) To(double x, double z)
+        {
+            var (atX, atZ) = Step.To(x, z);
+            return Swing.To(atX, atZ);
+        }
+        /// <summary>For the graphics card: (x, z) goes to (x * Cos - z * Sin, x * Sin + z * Cos).</summary>
+        public (float Cos, float Sin) Turn
+        {
+            get
+            {
+                int cos = Step.Turns switch { 0 => 1, 2 => -1, _ => 0 }, sin = Step.Turns switch { 1 => 1, 3 => -1, _ => 0 };
+                return Swing.Used ? ((float)(cos * Swing.Cos - sin * Swing.Sin), (float)(cos * Swing.Sin + sin * Swing.Cos)) : (cos, sin);
+            }
+        }
+        public double Inside(double x, double z) => Math.Min(Math.Min(Left.Inside(x, z), Right.Inside(x, z)), Band.Inside(x, z));
     }
 
     const double Shore = 96;
 
+    /// <summary>How far the game draws its own land. As soon as that can reach a lid, far land has to fit onto it.</summary>
+    public static double GameSight { get; set; } = 512;
+
     /// <summary>
-    /// A pole borders on all four quarters of the band, so from there it would be in sight once for each of them. Only the one of the
-    /// quarter where you are stays. Next to a corner one goes down while the other comes up, the quicker the closer to the lid you are:
-    /// on the lid itself there is only one left.
+    /// A lid joins the quarter of the band where you are, but it can't join the next quarter at the same time. If it stayed like that,
+    /// the island would jump from one side to the other at the corner. So it turns towards you: at the corner of the quarter by half a
+    /// right angle, with the pole straight ahead, which is just what it looks like from the next quarter. From far away it turns all
+    /// the time while you go around the planet, as on a real globe. On the edge of the lid it has to fit onto the land there,
+    /// also a few blocks before it, because that is where you come out when you cross it.
     /// </summary>
-    public static float SunkFrom(int side, double cameraX, double toLid)
+    static Swing TowardsYou(bool north, double middle, double cameraX, double toLid)
     {
-        double middle = Globe.Width / 2.0 + side * Globe.Lid, away = cameraX - middle;
-        away = Math.Abs(away - Math.Round(away / Globe.Period) * Globe.Period);
-        double swap = Math.Min(GameMath.Clamp(Globe.Lid / 32.0, 48, 512), Math.Max(toLid / 2, 0.01));
-        double t = GameMath.Clamp((away - Globe.Lid / 2.0) / (2 * swap) + 0.5, 0, 1);
-        return (float)(t * t * (3 - 2 * t));
+        double half = Globe.Lid / 2.0, away = cameraX - middle, side = Math.Abs(away), down = Math.Max(toLid - 2 * Globe.Margin, 0);
+        // How far around the corner you are, from the edge of the lid to the line where the next quarter begins. That is as even as it can be
+        double part = (Math.Atan2(down, Math.Max(half - side, 1e-6)) - Math.Atan2(down, half + side)) / Math.Max(Math.PI / 2 - Math.Atan2(down, 2 * half), 1e-6);
+        // Where the game itself draws land of the island, far land has to fit onto that. So there it only turns close to the corner
+        double pole = Math.Sqrt(away * away + (down + half) * (down + half)), land = Math.Max(pole - 0.9 * half, down + PolarSea.OpenWater(Globe.Lid));
+        double free = GameMath.Clamp((land - GameSight) / 160, 0, 1);
+        double close = Math.Min(GameMath.Clamp(Globe.Lid / 32.0, 48, 512), Math.Max(down / 2, 0.01)), late = Math.Max(0, 1 - (half - side) / close);
+        part = GameMath.Lerp(late, part, free * free * (3 - 2 * free));
+        if (part <= 1e-4) return default;
+        part = Math.Min(part, 1) * Math.Sign(away);
+        double angle = part * Math.PI / 4 * (north ? 1 : -1), cos = Math.Cos(angle), sin = Math.Sin(angle);
+        // Where the pole is, and where it goes. A turned square needs more room, or its corner would lie on the band
+        double poleZ = north ? Globe.North - half : Globe.South + half, toX = middle + away * Math.Abs(part);
+        double toZ = poleZ - (north ? 1 : -1) * half * (cos + Math.Abs(sin) - 1);
+        return new Swing(cos, sin, toX - middle * cos + poleZ * sin, toZ - middle * sin - poleZ * cos);
+    }
+
+    /// <summary>What to do with a line on the map to have it where the land is seen that way, and back.</summary>
+    static (double X, double Z) Back(View view, double x, double z)
+    {
+        var (cos, sin) = Turned(view);
+        var (zeroX, zeroZ) = view.To(0, 0);
+        return ((x - zeroX) * cos + (z - zeroZ) * sin, (z - zeroZ) * cos - (x - zeroX) * sin);
+    }
+
+    static (double Cos, double Sin) Turned(View view)
+    {
+        var (zeroX, zeroZ) = view.To(0, 0);
+        var (x, z) = view.To(1024, 0);
+        return ((x - zeroX) / 1024, (z - zeroZ) / 1024);
+    }
+
+    static Twin TwinOf(View view, View other, double cameraX, double cameraZ)
+    {
+        // Where you would have to be to see it this way as you do the other way. The line in the middle is as far from both
+        var (homeX, homeZ) = Back(other, cameraX, cameraZ);
+        var (x, z) = view.To(homeX, homeZ);
+        double dx = cameraX - x, dz = cameraZ - z, apart = Math.Sqrt(dx * dx + dz * dz);
+        if (apart < 0.01) return default;
+        var nearer = new Cut((cameraX + x) / 2, (cameraZ + z) / 2, dx / apart, dz / apart, Shore);
+        if (!other.Band.Used) return new Twin(nearer, default);
+        var (bandX, bandZ) = Back(other, other.Band.X, other.Band.Z);
+        (bandX, bandZ) = view.To(bandX, bandZ);
+        var (a, b) = (Turned(view), Turned(other));
+        double cos = a.Cos * b.Cos + a.Sin * b.Sin, sin = a.Sin * b.Cos - a.Cos * b.Sin;
+        return new Twin(nearer, new Cut(bandX, bandZ, -(other.Band.OutX * cos - other.Band.OutZ * sin), -(other.Band.OutX * sin + other.Band.OutZ * cos), Shore));
+    }
+
+    /// <summary>All ways in which land around a place can be in sight, with where each of them is open sea because another one is nearer.</summary>
+    public static List<View> ViewsOf(double x, double z, double cameraX, double cameraZ, double far = double.MaxValue)
+    {
+        var views = new List<View>(AllViewsOf(x, z, cameraX, cameraZ, far));
+        if (views.Count < 2 || !Globe.Islands) return views;
+        var all = views.ToArray();
+        for (int i = 0; i < all.Length; i++)
+        {
+            var twins = new Twin[all.Length - 1];
+            for (int j = 0, k = 0; j < all.Length; j++) if (j != i) twins[k++] = TwinOf(all[i], all[j], cameraX, cameraZ);
+            views[i] = all[i] with { Twins = twins };
+        }
+        return views;
     }
 
     /// <summary>
     /// All ways in which land around a place on the real globe can be in sight from the camera, both in blocks on the map.
     /// Walking onto a lid or off it changes nothing: from the band everything past its edge is what you would see from the lid.
     /// </summary>
-    public static IEnumerable<View> ViewsOf(double x, double z, double cameraX, double cameraZ, double far = double.MaxValue)
+    static IEnumerable<View> AllViewsOf(double x, double z, double cameraX, double cameraZ, double far = double.MaxValue)
     {
         Step Closest(Step step)
         {
@@ -1047,25 +1164,25 @@ public class FarLand : ModSystem, IRenderer
         {
             double toLid = pole > 0 ? cameraZ - Globe.North : Globe.South - cameraZ;
             if (lid == -pole || toLid > far) continue;
-            for (int from = 0; from < 4; from++)
+            int quarter = (int)Math.Floor((cameraX - (Globe.Width - Globe.Lid) / 2.0) / Globe.Lid), from = quarter & 3;
+            double middle = Globe.Width / 2.0 + quarter * (double)Globe.Lid;
+            Step off = Globe.SideOfLid(pole > 0, from).Back.Then((quarter - from) / 4 * Globe.Period);
+            var swing = TowardsYou(pole > 0, middle, cameraX, toLid);
+            // Once it is turned, the land on its other sides would lie on top of the band
+            var band = swing.Used ? new Cut(middle, pole > 0 ? Globe.North : Globe.South, 0, -pole, Shore * Math.Min(1, 4 * Math.Abs(swing.Sin))) : default;
+            if (lid != 0)
             {
-                float sunk = SunkFrom(from, cameraX, toLid);
-                if (sunk >= 1) continue;
-                double middle = Globe.Width / 2.0 + from * Globe.Lid;
-                Step off = Globe.SideOfLid(pole > 0, from).Back.Then((int)Math.Round((cameraX - middle) / Globe.Period) * Globe.Period);
-                if (lid != 0)
-                {
-                    yield return new View(off) { Sunk = sunk };
-                    continue;
-                }
-                var (lidX, lidZ) = off.Back.To(cameraX, cameraZ);
-                for (int side = 0; side < 4; side++)
-                {
-                    // The side where the camera is goes straight on, which is there already
-                    if (side == from) continue;
-                    var view = AroundLid(pole > 0, side, from, x, lidX, lidZ);
-                    yield return new View(view.Step.Then(off), view.Left.Moved(off), view.Right.Moved(off)) { Sunk = sunk };
-                }
+                yield return new View(off) { Swing = swing, Band = band, Polar = true };
+                continue;
+            }
+            var (besideX, besideZ) = swing.From(cameraX, cameraZ);
+            var (lidX, lidZ) = off.Back.To(besideX, besideZ);
+            for (int side = 0; side < 4; side++)
+            {
+                // The side where the camera is goes straight on, which is there already. Only a turned lid has some of it in sight behind the band
+                if (side == from && !swing.Used) continue;
+                var view = AroundLid(pole > 0, side, swing.Used ? -1 : from, x, lidX, lidZ);
+                yield return new View(view.Step.Then(off), view.Left.Moved(off).Moved(swing), view.Right.Moved(off).Moved(swing)) { Swing = swing, Band = band, Polar = true };
             }
         }
     }
@@ -1101,29 +1218,78 @@ public class FarLand : ModSystem, IRenderer
     readonly record struct Drawn(Place Place, View View, double X, double Z);
     readonly List<Drawn> drawing = new();
 
+    static readonly AccessTools.FieldRef<ClientChunk, int> TimesDrawn = AccessTools.FieldRefAccess<ClientChunk, int>("quantityDrawn");
+    static readonly AccessTools.FieldRef<ClientChunk, int> TimesReplaced = AccessTools.FieldRefAccess<ClientChunk, int>("quantityOverloads");
+    static readonly AccessTools.FieldRef<ClientChunk, bool> Waiting = AccessTools.FieldRefAccess<ClientChunk, bool>("queuedForUpload");
+
+    /// <summary>
+    /// Far land starts where the game's own land ends. Land that has come in isn't drawn yet: after flying fast or coming down from
+    /// space that takes a while, and until then there would be a dark gap.
+    /// </summary>
+    void FindEdge(float seconds)
+    {
+        var player = capi.World.Player?.Entity;
+        if (player == null) return;
+        int sight = ClientSettings.ViewDistance;
+        // Further away than this it makes no difference
+        float enough = Math.Min(sight, sight * Overlap + 40);
+        ownEnd = GameLandEnds(player.CameraPos.X, player.CameraPos.Z, enough, IsDrawn);
+        if (ownEnd >= enough) ownEnd = sight;
+        // The camera goes on until the next look
+        // Flying fast there may be nothing of the game's land below you, and then a hole would be left there. Close to the ground
+        // far land would be in the way
+        float least = ownEnd <= 0 && player.CameraPos.Y > capi.World.SeaLevel + 150 ? 0 : 16;
+        float edge = Math.Min(Math.Max(least, ownEnd - 8), sight * Overlap);
+        nearEdge = edge < nearEdge ? edge : Math.Min(edge, nearEdge + 128 * seconds);
+    }
+
+    /// <summary>How far away the closest column is that the game doesn't draw, or the sight if it draws all of them.</summary>
+    public static float GameLandEnds(double x, double z, float sight, System.Func<int, int, bool> drawn)
+    {
+        int middleX = (int)Math.Floor(x / 32), middleZ = (int)Math.Floor(z / 32);
+        double end = sight;
+        // Square after square around the camera. The next one is at least this far away
+        for (int ring = 0; (ring - 1) * 32 < end; ring++)
+        {
+            for (int dz = -ring; dz <= ring; dz++)
+            {
+                int step = Math.Abs(dz) == ring ? 1 : 2 * ring;
+                for (int dx = -ring; dx <= ring; dx += step)
+                {
+                    int cx = middleX + dx, cz = middleZ + dz;
+                    double nearX = Math.Max(0, Math.Max(cx * 32 - x, x - cx * 32 - 32)), nearZ = Math.Max(0, Math.Max(cz * 32 - z, z - cz * 32 - 32));
+                    double away = Math.Sqrt(nearX * nearX + nearZ * nearZ);
+                    if (away < end && !drawn(cx, cz)) end = away;
+                }
+            }
+        }
+        return (float)end;
+    }
+
+    bool IsDrawn(int cx, int cz)
+    {
+        var world = capi.World.BlockAccessor;
+        // Past the end of the map there is nothing to wait for
+        if (cx < 0 || cz < 0 || cx >= world.MapSizeX / 32 || cz >= world.MapSizeZ / 32) return true;
+        int sea = (capi.World.SeaLevel - 1) / 32;
+        var chunk = world.GetChunk(cx, sea, cz);
+        if (!IsDrawn(chunk)) return false;
+        // Mountains are higher than the sea
+        var heights = chunk.MapChunk?.RainHeightMap;
+        int top = heights?.Length == 1024 && heights[16 * 32 + 16] is > 0 and var height ? Math.Min(height, world.MapSizeY - 1) / 32 : sea;
+        return top == sea || IsDrawn(world.GetChunk(cx, top, cz));
+    }
+
+    // When the server sends a chunk again, it is only gone for a moment
+    static bool IsDrawn(IWorldChunk chunk) => chunk is ClientChunk own ? own.Empty || TimesReplaced(own) > 0 || TimesDrawn(own) > 0 && !(TimesDrawn(own) == 1 && Waiting(own)) : chunk != null;
+
     /// <summary>Every now and then: how close the game's own land ends, where far land takes over, and how warm it has been.</summary>
     void LookAround()
     {
         var player = capi.World.Player?.Entity;
         if (player == null) return;
         double x = player.CameraPos.X, z = player.CameraPos.Z;
-        int sight = ClientSettings.ViewDistance;
         var world = capi.World.BlockAccessor;
-        float loaded = sight;
-        for (int i = 0; i < 32; i++)
-        {
-            double angle = i * Math.PI / 16;
-            for (float away = 48; away < loaded; away += 32)
-            {
-                int cx = (int)Math.Floor((x + Math.Cos(angle) * away) / 32), cz = (int)Math.Floor((z + Math.Sin(angle) * away) / 32);
-                if (cx < 0 || cz < 0 || world.GetChunk(cx, (int)(capi.World.SeaLevel / 32), cz) != null) continue;
-                loaded = away - 32;
-                break;
-            }
-        }
-        float edge = Math.Min(loaded, sight * Overlap);
-        ownEnd = loaded;
-        nearEdge = edge < nearEdge ? edge : Math.Min(edge, nearEdge + 64);
 
         float far = 0;
         foreach (var drawn in drawing) far = Math.Max(far, (float)Math.Sqrt((drawn.X - x) * (drawn.X - x) + (drawn.Z - z) * (drawn.Z - z)));
@@ -1148,11 +1314,15 @@ public class FarLand : ModSystem, IRenderer
     bool Pick(Place place, View view, double cameraX, double cameraZ, float far)
     {
         int size = FarSection.Blocks(place.Level);
-        var (x, z) = view.Step.To((place.X + 0.5) * size, (place.Z + 0.5) * size);
-        double dx = Math.Max(0, Math.Abs(x - cameraX) - size / 2.0), dz = Math.Max(0, Math.Abs(z - cameraZ) - size / 2.0);
+        var (x, z) = view.To((place.X + 0.5) * size, (place.Z + 0.5) * size);
+        // Measured before it is turned, when its sides are still straight
+        var (fromX, fromZ) = view.Swing.From(cameraX, cameraZ);
+        var (atX, atZ) = view.Step.To((place.X + 0.5) * size, (place.Z + 0.5) * size);
+        double awayX = Math.Abs(atX - fromX), awayZ = Math.Abs(atZ - fromZ);
+        double dx = Math.Max(0, awayX - size / 2.0), dz = Math.Max(0, awayZ - size / 2.0);
         double nearest = Math.Sqrt(dx * dx + dz * dz);
         if (nearest > far || view.Inside(x, z) < -size * 0.75) return true;
-        double furthest = Math.Sqrt(Math.Pow(Math.Abs(x - cameraX) + size / 2.0, 2) + Math.Pow(Math.Abs(z - cameraZ) + size / 2.0, 2));
+        double furthest = Math.Sqrt(Math.Pow(awayX + size / 2.0, 2) + Math.Pow(awayZ + size / 2.0, 2));
         // Also when nothing of it is drawn, or only its parts. Without it, the bigger one it belongs to would be drawn instead
         place.LastUsed = capi.ElapsedMilliseconds;
         if (furthest < nearEdge - Slack) return true;
@@ -1214,12 +1384,14 @@ public class FarLand : ModSystem, IRenderer
         place.Meshing = true;
         meshing++;
         bool fine = place.Fine;
+        int seaLevel = capi.World.SeaLevel;
         var self = (FarPiece[])place.Section.Pieces.Clone();
         var around = new FarPiece[4][];
         for (int i = 0; i < 4; i++) around[i] = Next(place, i == 1 ? 1 : i == 3 ? -1 : 0, i == 2 ? 1 : i == 0 ? -1 : 0);
         meshWork.Add(() =>
         {
             FarMesh mesh = null;
+            bool corner = false;
             try
             {
                 foreach (var piece in self)
@@ -1228,6 +1400,7 @@ public class FarLand : ModSystem, IRenderer
                     foreach (ulong run in piece.Runs) Look(FarPiece.Block(run));
                 }
                 mesh = FarMesher.Make(place.Level, self, around, looks, fine);
+                corner = LandInCorner(mesh, place.X * (double)FarSection.Blocks(place.Level), place.Z * (double)FarSection.Blocks(place.Level), seaLevel);
             }
             finally
             {
@@ -1239,6 +1412,7 @@ public class FarLand : ModSystem, IRenderer
                     place.Mesh?.Dispose();
                     place.Mesh = null;
                     place.Highest = mesh.Highest;
+                    if (corner) cornerLand[Globe.LidAt((place.Z + 0.5) * FarSection.Blocks(place.Level)) > 0 ? 0 : 1] = true;
                     place.Empty = mesh.Indices.Length == 0;
                     if (!place.Empty) place.Mesh = capi.Render.UploadMesh(ToGame(mesh));
                 });
@@ -1312,6 +1486,7 @@ public class FarLand : ModSystem, IRenderer
         }
         double cameraX = player.CameraPos.X, cameraY = player.CameraPos.Y, cameraZ = player.CameraPos.Z;
         var mark = Smoothness.Mark.Now;
+        GameSight = ClientSettings.ViewDistance;
         PickAll(cameraX, cameraZ, far);
         mark = mark.Part("far land choosing");
         CarefulWide(() => wide.Look(cameraX, cameraZ, cameraY - capi.World.SeaLevel, player.Pos.Dimension == 0 ? far : 0));
@@ -1369,9 +1544,6 @@ public class FarLand : ModSystem, IRenderer
             shader.Uniform("cloudsInWater", cloudColours != 0 && units.TryGetValue("cloudColours", out unit) ? 1f : 0f);
             if (cloudColours != 0 && units.ContainsKey("cloudColours")) shader.BindTexture2D("cloudColours", cloudColours, unit);
         }
-        // Every part of an island has to go down at the same speed
-        int highest = capi.World.SeaLevel;
-        foreach (var drawn in drawing) if (drawn.View.Sunk > 0) highest = Math.Max(highest, drawn.Place.Highest);
         shader.BindTexture2D("terrainTexLinear", colorTexture, 0);
         render.GlToggleBlend(false);
         render.GLEnableDepthTest();
@@ -1388,7 +1560,7 @@ public class FarLand : ModSystem, IRenderer
                 if (ownNear > 0) picture.Behind(false);
                 else render.GLDepthMask(true);
             }
-            DrawAll(cameraX, cameraY, cameraZ, highest);
+            DrawAll(cameraX, cameraY, cameraZ);
         }
         finally
         {
@@ -1402,7 +1574,7 @@ public class FarLand : ModSystem, IRenderer
             }
         }
         seaReady = true;
-        (lastX, lastY, lastZ, lastHighest) = (cameraX, cameraY, cameraZ, highest);
+        (lastX, lastY, lastZ) = (cameraX, cameraY, cameraZ);
     }
 
     long pickedAt;
@@ -1412,7 +1584,7 @@ public class FarLand : ModSystem, IRenderer
 
     /// <summary>
     /// Chooses what to draw. That hardly changes from one frame to the next, so it isn't done again in each of them, but next to
-    /// a pole land comes up or goes down with every step.
+    /// a pole land turns, comes up or goes down with every step.
     /// </summary>
     void PickAll(double cameraX, double cameraZ, float far)
     {
@@ -1430,7 +1602,7 @@ public class FarLand : ModSystem, IRenderer
             {
                 int before = drawing.Count;
                 Pick(place, view, cameraX, cameraZ, far);
-                turning |= drawing.Count > before && (view.Sunk > 0 || view.Left.Used || view.Right.Used);
+                turning |= drawing.Count > before && (view.Polar || view.Left.Used || view.Right.Used);
             }
         }
     }
@@ -1470,7 +1642,6 @@ public class FarLand : ModSystem, IRenderer
     /// <summary>What the last frame looked like, to draw only its sea once more.</summary>
     bool seaReady;
     double lastX, lastY, lastZ;
-    int lastHighest;
 
     /// <summary>The shape of the sea in this frame: the bend, how high the camera is above it and where it ends. False if there is none.</summary>
     internal bool SeaNow(Vec4f sea, Vec2f depths)
@@ -1495,33 +1666,50 @@ public class FarLand : ModSystem, IRenderer
             shader.Uniform("onlySea", 1f);
             shader.Uniform("ownNear", 0f);
             shader.Uniform("dotSize", 2 / capi.Render.CurrentProjectionMatrix[5] / Math.Max(1, dotsHigh));
-            DrawAll(lastX, lastY, lastZ, lastHighest);
+            DrawAll(lastX, lastY, lastZ);
             if (wide.Edge > 0) CarefulWide(() => wide.Draw(shader, lastX, lastY, lastZ, (x, z, size, top) => CanSee(x, z, size, top - lastY, lastY)));
         }
         finally { shader.Stop(); }
         return true;
     }
 
-    void DrawAll(double cameraX, double cameraY, double cameraZ, int highest)
+    void MakeRound()
+    {
+        long now = capi.ElapsedMilliseconds;
+        float step = Math.Min(now - roundedSince, 100) / 1500f;
+        roundedSince = now;
+        for (int i = 0; i < 2; i++) slowly[i] = Math.Min(1, slowly[i] + (cornerLand[i] ? step : 0));
+    }
+
+    void DrawAll(double cameraX, double cameraY, double cameraZ)
     {
         int squares = 0;
         // Telling the graphics card something costs time, and most of it is the same for one square after another
         var where = ((ShaderProgramBase)shader).uniformLocations;
-        int middleAt = where["middle"], turnAt = where["turn"], sizeAt = where["size"], temperaturesAt = where["temperatures"], rainsAt = where["rains"], leftAt = where["leftEnd"], rightAt = where["rightEnd"], sunkAt = where["sunk"];
-        int lastSize = -1, lastTurns = -1;
-        float lastSunk = float.NaN;
-        bool lastLeft = true, lastRight = true, first = true;
+        int middleAt = where["middle"], turnAt = where["turn"], sizeAt = where["size"], temperaturesAt = where["temperatures"], rainsAt = where["rains"], leftAt = where["leftEnd"], rightAt = where["rightEnd"], bandAt = where["bandEnd"], roundedAt = where["rounded"];
+        MakeRound();
+        // The wide view is never made round, and it was drawn before this
+        GL.Uniform4(roundedAt, 0f, 0f, 0f, 0f);
+        bool lastRound = false;
+        for (int i = 0; i < MostTwins; i++) (nearerAt[i], shownAt[i]) = (where["nearer" + i], where["shown" + i]);
+        int lastSize = -1, lastTwins = MostTwins;
+        (float, float) lastTurn = default;
+        bool lastLeft = true, lastRight = true, lastBand = true, first = true;
         foreach (var drawn in drawing)
         {
             var place = drawn.Place;
             if (place.Mesh == null) continue;
             int size = FarSection.Blocks(place.Level);
             float x = (float)(drawn.X - cameraX), z = (float)(drawn.Z - cameraZ);
-            if (!CanSee(x, z, size, place.Highest - cameraY, cameraY)) continue;
+            int lid = Globe.Islands ? Globe.LidAt((place.Z + 0.5) * size) : 0;
+            float round = lid == 0 ? 0 : slowly[lid > 0 ? 0 : 1];
+            var turn = drawn.View.Turn;
+            if (round > 0) round *= (float)Roundness(cameraX, cameraZ, lid > 0, Math.Min(Wanted, Globe.Period / 2f));
+            float wide = (drawn.View.Swing.Used ? 1.42f * size : size) + (round > 0 ? 0.6f * Globe.Lid : 0);
+            if (!CanSee(x, z, wide, place.Highest - cameraY, cameraY)) continue;
             GL.Uniform3(middleAt, x, (float)-cameraY, z);
-            int turns = drawn.View.Step.Turns;
-            if (turns != lastTurns) GL.Uniform2(turnAt, turns == 0 ? 1f : turns == 2 ? -1f : 0f, turns == 1 ? 1f : turns == 3 ? -1f : 0f);
-            lastTurns = turns;
+            if (turn != lastTurn) GL.Uniform2(turnAt, turn.Cos, turn.Sin);
+            lastTurn = turn;
             if (size != lastSize) GL.Uniform1(sizeAt, (float)size);
             lastSize = size;
             if (place.Climates != climates)
@@ -1537,15 +1725,70 @@ public class FarLand : ModSystem, IRenderer
             var view = drawn.View;
             if (view.Left.Used || lastLeft || first) SendCut(leftAt, view.Left, cameraX, cameraZ);
             if (view.Right.Used || lastRight || first) SendCut(rightAt, view.Right, cameraX, cameraZ);
-            (lastLeft, lastRight, first) = (view.Left.Used, view.Right.Used, false);
-            float sunk = view.Sunk * (highest - capi.World.SeaLevel + 1);
-            if (sunk != lastSunk) GL.Uniform1(sunkAt, sunk);
-            lastSunk = sunk;
+            if (view.Band.Used || lastBand || first) SendCut(bandAt, view.Band, cameraX, cameraZ);
+            (lastLeft, lastRight, lastBand, first) = (view.Left.Used, view.Right.Used, view.Band.Used, false);
+            int twins = FindTwins(view, drawn.X, drawn.Z, size);
+            for (int i = 0; i < Math.Max(twins, lastTwins); i++)
+            {
+                SendTwin(nearerAt[i], i < twins ? closeTwins[i].Nearer : default, cameraX, cameraZ);
+                SendTwin(shownAt[i], i < twins ? closeTwins[i].Shown : default, cameraX, cameraZ);
+            }
+            lastTwins = twins;
+            if (round > 0)
+            {
+                // First only its sea, all over the square and also where its land is, and then the land made round on top of that
+                GL.Uniform4(roundedAt, 0f, 0f, 0f, -1f);
+                lastRound = true;
+                FastMesh.Draw(place.Mesh, ref place.Ready);
+                squares++;
+                if (place.Highest <= capi.World.SeaLevel) continue;
+                var (poleX, poleZ) = view.To(Globe.LidWest + Globe.Lid / 2.0, Globe.LidNorth(lid > 0) + Globe.Lid / 2.0);
+                GL.Uniform4(roundedAt, (float)(poleX - cameraX), (float)(poleZ - cameraZ), (float)RoundFrom(view.Swing), round);
+            }
+            else if (lastRound)
+            {
+                GL.Uniform4(roundedAt, 0f, 0f, 0f, 0f);
+                lastRound = false;
+            }
             FastMesh.Draw(place.Mesh, ref place.Ready);
             squares++;
         }
         FastMesh.Done();
+        if (lastRound) GL.Uniform4(roundedAt, 0f, 0f, 0f, 0f);
+        // The wide view uses the same shader
+        for (int i = 0; i < lastTwins; i++) SendTwin(nearerAt[i], default, cameraX, cameraZ);
         Smoothness.Count("far squares drawn", squares);
+    }
+
+    /// <summary>As many as the shader has room for.</summary>
+    const int MostTwins = 3;
+    readonly int[] nearerAt = new int[MostTwins], shownAt = new int[MostTwins];
+    readonly Twin[] closeTwins = new Twin[MostTwins];
+
+    /// <summary>The lines that go through a square, or have it on their far side. Usually there are none.</summary>
+    int FindTwins(View view, double x, double z, int size)
+    {
+        if (view.Twins == null) return 0;
+        int found = 0;
+        foreach (var twin in view.Twins)
+        {
+            if (!twin.Nearer.Used) continue;
+            double inside = twin.Inside(x, z);
+            if (inside > 0.71 * size + Shore) continue;
+            int at = found;
+            while (at > 0 && closeTwins[at - 1].Inside(x, z) > inside) at--;
+            if (at == MostTwins) continue;
+            if (found < MostTwins) found++;
+            for (int i = found - 1; i > at; i--) closeTwins[i] = closeTwins[i - 1];
+            closeTwins[at] = twin;
+        }
+        return found;
+    }
+
+    static void SendTwin(int at, Cut cut, double cameraX, double cameraZ)
+    {
+        if (cut.Used) GL.Uniform4(at, (float)cut.OutX, (float)cut.OutZ, (float)cut.Inside(cameraX, cameraZ), (float)Shore);
+        else GL.Uniform4(at, 0f, 0f, 0f, 0f);
     }
 
     static void SendCut(int at, Cut cut, double cameraX, double cameraZ)
@@ -1555,6 +1798,57 @@ public class FarLand : ModSystem, IRenderer
     }
 
     /// <summary>Whether any part of a square can be on the screen, also after bending down.</summary>
+    /// <summary>Whether the north and the south pole have an island that goes into the corners of their square.</summary>
+    readonly bool[] cornerLand = new bool[2];
+    /// <summary>From 0 to 1 for each of them, so that it doesn't change all at once while the island is still coming in.</summary>
+    readonly float[] slowly = new float[2];
+    long roundedSince;
+
+    /// <summary>Whether there is land in the corners of a polar area, outside the circle. The corner of the square is given, in blocks on the map.</summary>
+    public static bool LandInCorner(FarMesh mesh, double x, double z, int seaLevel)
+    {
+        if (!Globe.Islands || mesh == null || Globe.LidAt(z + 1) == 0) return false;
+        double least = Globe.Lid / 2.0 * 1.03;
+        for (int i = 0; i < mesh.Xyz.Length; i += 3)
+        {
+            if (mesh.Xyz[i + 1] < seaLevel + 1) continue;
+            var (dx, dz) = Globe.PoleOffset(x + mesh.Xyz[i], z + mesh.Xyz[i + 2]);
+            if (Math.Abs(dx) <= Globe.Lid / 2.0 && Math.Abs(dz) <= Globe.Lid / 2.0 && dx * dx + dz * dz > least * least) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// How much a polar area is made round. It is a square, and a big island in it has corners that would swing around while you
+    /// go past. On a real globe it would be round. It has to be what it really is once you get there.
+    /// </summary>
+    public static double Roundness(double cameraX, double cameraZ, bool north, double far)
+    {
+        if (!Globe.Islands || Globe.LidAt(cameraZ) != 0) return 0;
+        double half = Globe.Lid / 2.0, past = (north ? cameraZ - Globe.North : Globe.South - cameraZ) - 2 * Globe.Margin, room = Math.Min(240, half / 2);
+        return Smoothly((past - 0.25 * room) / (0.75 * room)) * Smoothly((far - past - 2.42 * half) / half);
+    }
+
+    /// <summary>
+    /// Up to how far away land stays where it is, because the game may draw it itself. Once the square is turned towards you
+    /// that wouldn't fit anyway, and near a corner it would only leave a long thin point.
+    /// </summary>
+    public static double RoundFrom(Swing swing) => GameSight * (1 - Smoothly(Math.Abs(swing.Sin) * 1.4143));
+
+    static double Smoothly(double t) => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+
+    /// <summary>
+    /// Where land of a polar area is drawn, as in farland.vsh: the square around the pole becomes a circle. What the game itself may
+    /// draw stays where it is. All seen from the camera, with the turn of the view.
+    /// </summary>
+    public static (double X, double Z) Rounded(double x, double z, double poleX, double poleZ, double cos, double sin, double from, double amount)
+    {
+        double dx = x - poleX, dz = z - poleZ, r = Math.Sqrt(dx * dx + dz * dz);
+        double most = Math.Max(Math.Abs(dx * cos + dz * sin), Math.Abs(dz * cos - dx * sin));
+        double part = 1 - amount * Smoothly((Math.Sqrt(x * x + z * z) - from) / 96) * (1 - most / Math.Max(r, 1));
+        return (poleX + dx * part, poleZ + dz * part);
+    }
+
     bool CanSee(float x, float z, float size, double top, double cameraY)
     {
         double away = Math.Sqrt(x * x + z * z) + size;

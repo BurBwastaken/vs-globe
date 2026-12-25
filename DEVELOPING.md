@@ -1,4 +1,4 @@
-# VS Globe 1.0.0 (tested on Vintage Story 1.22.7, 1.22.8 and 1.23.0-pre.4)
+# VS Globe 1.1.1 (tested on Vintage Story 1.22.7, 1.22.8 and 1.23.0-pre.4)
 
 New worlds at least 1024 blocks wide wrap from east to west. Existing worlds are never changed.
 They also have two poles: walk over the top or bottom and you come out on the other side of the globe.

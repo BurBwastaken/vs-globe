@@ -133,8 +133,10 @@ public static class SeaMirror
         return Curve.AtTheTop(own
             .Replace(test, "    float sd = texture(sceneDepth, texcoord).r, seaPart = 1.0, seaLower = 0.0;\n    wd = globeSea(wd, sd, seaPart, seaLower);\n    if (wd >= 0.999998 || wd >= sd || seaPart <= 0.0) discard;\n")
             .Replace(look, "texture(ssrTex, texcoord - vec2(0.0, seaLower) + grad")
+            // The mist goes by the real height, not by the bend, see CeilingFog.cs
+            .Replace("worldPos.y - ssr_flatFogStart", "worldPos.y + " + Curve.Uniform + " * pow(max(0.0, length(worldPos.xz) - 8.0), 2.0) - ssr_flatFogStart")
             .Replace(strong, "* fogVis * rippleCut * seaPart * exp(-280.0 * pow(max(0.0, ssr_fogDensity - 0.002), 2.0) * max(0.0, viewDist - 250.0)));"),
-            "\nuniform vec4 " + SeaUniform + ";\nuniform vec2 " + DepthUniform + ";\n");
+            "\nuniform float " + Curve.Uniform + ";\nuniform vec4 " + SeaUniform + ";\nuniform vec2 " + DepthUniform + ";\n");
     }
 
     /// <summary>vsglobeSea: the bend, how high the camera is above the sea, and where far land ends. All 0 is no far sea.</summary>

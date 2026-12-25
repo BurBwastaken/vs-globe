@@ -49,13 +49,7 @@ public class RoundTerrain : ModSystem
         api.Event.InitWorldGenerator(() =>
         {
             blocks = GlobalConfig.GetInstance(api);
-            other = OtherTerrain.Find(api, OnColumn, blocks.waterBlockId);
-            TallWorld.UseOwnLand(other == null);
-            if (other != null)
-            {
-                api.Logger.Notification("[vsglobe] The land is shaped by {0}. Joining that up around the globe.", other.Names);
-                return;
-            }
+            if (LookForOthers()) return;
             terra = api.ModLoader.GetModSystem<GenTerra>();
             generate = Patches.Need(typeof(GenTerra), "generate").CreateDelegate<Action<IServerChunk[], int, int, bool>>(terra);
             columns = (Array)AccessTools.Field(typeof(GenTerra), "columnResults").GetValue(terra);
@@ -64,6 +58,16 @@ public class RoundTerrain : ModSystem
             waterField = AccessTools.Field(type, "WaterBlockID");
         }, "standard");
         api.Event.ChunkColumnGeneration(OnColumn, EnumWorldGenPass.Terrain, "standard");
+    }
+
+    /// <summary>Whether another mod shapes the land.</summary>
+    internal bool LookForOthers()
+    {
+        if (blocks == null) return false;
+        other = OtherTerrain.Find(sapi, OnColumn, blocks.waterBlockId);
+        TallWorld.UseOwnLand(other == null);
+        if (other != null) sapi.Logger.Notification("[vsglobe] The land is shaped by {0}. Joining that up around the globe.", other.Names);
+        return other != null;
     }
 
     static double Smooth(double t) => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
@@ -349,4 +353,22 @@ public class RoundTerrain : ModSystem
     public static MethodInfo ColumnMethod() => typeof(GenTerra).GetNestedTypes(BindingFlags.NonPublic)
         .SelectMany(t => t.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public))
         .FirstOrDefault(m => m.Name.StartsWith("<generate>") && m.GetParameters().FirstOrDefault()?.ParameterType == typeof(int)) ?? throw new MissingMethodException("vsglobe: GenTerra.generate column");
+}
+
+/// <summary>
+/// River Atlas changes how the game shapes land only when all world generators get ready, after RoundTerrain has looked for such mods.
+/// So look again. Only with that mod: with others it could change the land of worlds that already exist.
+/// </summary>
+public class LateTerrain : ModSystem
+{
+    public override bool ShouldLoad(EnumAppSide side) => side == EnumAppSide.Server;
+
+    // River Atlas is 0.99
+    public override double ExecuteOrder() => 2;
+
+    public override void StartServerSide(ICoreServerAPI api)
+    {
+        if (!Globe.Enabled || !api.ModLoader.IsModEnabled("riveratlas")) return;
+        api.Event.InitWorldGenerator(() => api.ModLoader.GetModSystem<RoundTerrain>().LookForOthers(), "standard");
+    }
 }

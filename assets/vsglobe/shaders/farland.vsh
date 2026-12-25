@@ -23,14 +23,26 @@ uniform vec4 rains;
 // How much the height counts for the climate, 1 as in the game
 uniform float vsglobeCooling;
 uniform float sunlight;
-// How many blocks this part of an island is lowered, and what the sea looks like. What comes under water is sea
-uniform float sunk;
+// What the sea looks like. What comes under water is sea
 uniform vec4 seaColor;
 uniform int seaFlags;
 // Next to a polar area: the lines where this land ends. Which way is inside (x, z), how far inside the camera is, and over how many
 // blocks the land goes down to the sea
 uniform vec4 leftEnd;
 uniform vec4 rightEnd;
+// The same for the line where a polar area that is turned towards you meets the land around it
+uniform vec4 bandEnd;
+// Land that can be seen in two ways is only drawn where it is nearest. Past both lines of a pair it is open sea. With 0 blocks as the last number there is no line
+uniform vec4 nearer0;
+uniform vec4 shown0;
+uniform vec4 nearer1;
+uniform vec4 shown1;
+uniform vec4 nearer2;
+uniform vec4 shown2;
+
+// Land of a polar area that is made round: where the pole is (x, z), up to how far away all stays where it is, and how much. Below 0
+// only the sea is drawn, also where there is land
+uniform vec4 rounded;
 
 // Above 0 while this goes to a picture of its own: from where on it measures how far away something is. That makes it exact
 uniform float ownNear;
@@ -63,6 +75,8 @@ centroid out float wet;
 // Where this is in its square. Patterns stick to that, so they don't move along with the camera
 out vec3 spot;
 flat out int kind;
+// Above 0 for sea that was drawn already
+flat out float twice;
 
 #include vertexflagbits.ash
 #include shadowcoords.vsh
@@ -78,6 +92,11 @@ float inside(vec4 end) {
 	return dot(flatPos, end.xy) + end.z;
 }
 
+float once(vec4 nearer, vec4 shown) {
+	if (nearer.w <= 0.0) return 1.0;
+	return max(inside(nearer), shown.w > 0.0 ? inside(shown) : -1.0e6) / nearer.w;
+}
+
 void main(void)
 {
 	vec3 here = position;
@@ -90,6 +109,13 @@ void main(void)
 	// A hair wider than it is, or the sky shines through between two squares
 	vec2 local = (here.xz - vec2(size * 0.5)) * (1.0 + 0.1 / size);
 	flatPos = middle.xz + vec2(local.x * turn.x - local.y * turn.y, local.x * turn.y + local.y * turn.x);
+	twice = 0.0;
+	if (rounded.w > 0.0) {
+		// The square around the pole becomes a circle. The same as FarLand.Rounded
+		vec2 pole = flatPos - rounded.xy, own = abs(vec2(pole.x * turn.x + pole.y * turn.y, pole.y * turn.x - pole.x * turn.y));
+		flatPos = rounded.xy + pole * (1.0 - rounded.w * smoothstep(0.0, 96.0, length(flatPos) - rounded.z) * (1.0 - max(own.x, own.y) / max(length(pole), 1.0)));
+		if ((flagsIn & (1 << 19)) != 0 && position.y < seaLevel + 0.5) twice = 1.0;
+	}
 
 	float level = position.y;
 	vec4 look = colorIn;
@@ -104,14 +130,21 @@ void main(void)
 		}
 	}
 	int flags = flagsIn;
-	float shore = min(inside(leftEnd) / max(leftEnd.w, 0.001), inside(rightEnd) / max(rightEnd.w, 0.001));
-	if ((sunk > 0.0 || shore < 1.0) && level > seaLevel) {
-		level = max(seaLevel, seaLevel + (level - seaLevel) * smoothstep(0.0, 1.0, shore) - sunk);
+	float shore = min(min(inside(leftEnd) / max(leftEnd.w, 0.001), inside(rightEnd) / max(rightEnd.w, 0.001)), inside(bandEnd) / max(bandEnd.w, 0.001));
+	shore = min(min(shore, once(nearer0, shown0)), min(once(nearer1, shown1), once(nearer2, shown2)));
+	if (shore < 1.0 && level > seaLevel) {
+		level = max(seaLevel, seaLevel + (level - seaLevel) * smoothstep(0.0, 1.0, shore));
 		if (level < seaLevel + 0.5) {
 			level = seaLevel;
 			look = seaColor;
 			flags = seaFlags | (flagsIn & (7 << 16));
 		}
+	}
+	if (rounded.w < 0.0 && ((flagsIn & (1 << 19)) == 0 || position.y > seaLevel + 0.5)) {
+		if (((flagsIn >> 16) & 7) != 0) twice = 1.0;
+		level = seaLevel;
+		look = seaColor;
+		flags = seaFlags;
 	}
 	vec4 truePos = vec4(flatPos.x, middle.y + level, flatPos.y, 1.0);
 

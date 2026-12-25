@@ -20,7 +20,7 @@ public class PolarSea
     public static NormalizedSimplexNoise Coast(long seed, int lid) => NormalizedSimplexNoise.FromDefaultOctaves(4, 3.0 / lid, 0.55, seed + 73);
 
     /// <summary>So many blocks from the edge it is all sea.</summary>
-    static double OpenWater(double lid) => GameMath.Clamp(lid / 16, 16, 96);
+    internal static double OpenWater(double lid) => GameMath.Clamp(lid / 16, 16, 96);
     static double Shore(double lid) => GameMath.Clamp(lid / 5, 48, 384);
     /// <summary>From here on the band has its ordinary land.</summary>
     public static double Reach => OpenWater(Globe.Lid) + Shore(Globe.Lid);
@@ -54,7 +54,13 @@ public class PolarSea
     /// <summary>
     /// The same for a planet from a picture. That has its own coasts, so only a narrow sea is left where the lids and the band meet.
     /// </summary>
-    public double Narrow(double x, double z) => Narrow(Globe.Lid, Globe.DistanceToLids(x, z), Wild(x, z));
+    public double Narrow(double x, double z)
+    {
+        double wild = Wild(x, z), narrow = Narrow(Globe.Lid, Globe.DistanceToLids(x, z), wild);
+        if (!Globe.RoundPoles || Globe.LidAt(z) == 0) return narrow;
+        var (dx, dz) = Globe.PoleOffset(x, z);
+        return Math.Max(narrow, Globe.RoundSea(Math.Sqrt(dx * dx + dz * dz) * 2 / Globe.Lid, wild));
+    }
 
     public static double Narrow(int lid, double edge, double wild)
     {

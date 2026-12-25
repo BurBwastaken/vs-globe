@@ -2,7 +2,7 @@
   "type": "code",
   "modid": "vsglobe",
   "name": "VS Globe",
-  "version": "1.0.0",
+  "version": "1.1.1",
   "authors": ["BurB"],
   "description": "A small world you can walk around: go far enough east and you come back from the west. Walk over the poles too.",
   "side": "Universal",

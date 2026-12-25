@@ -113,6 +113,33 @@ public static class Globe
 
     public const string IslandsKey = "vsglobeIslands";
     public static bool Islands { get; private set; }
+
+    /// <summary>
+    /// In new worlds with land from MadeLand the polar islands are round, with more sea around them. A lid is a square, and land made
+    /// for it used to fill that up to its corners. Older worlds keep that, or their land would get cliffs.
+    /// </summary>
+    public const string RoundKey = "vsglobeRoundPoles";
+    public static bool RoundPoles { get; private set; }
+    /// <summary>On a round pole: up to here from the pole (0) to the edge of its square (1) every latitude is a circle, and that is so wide. The rest is sea.</summary>
+    const double RoundUntil = 0.88, RoundWide = 0.78;
+
+    /// <summary>
+    /// How far from the pole a latitude is, as a part of the way from the pole to the edge of the lid.
+    /// </summary>
+    /// <param name="part">The latitude: 0 at the pole, 1 where the lid ends.</param>
+    /// <param name="corner">How far the edge is in this direction, from 1 in the middle of a side to 1.41 in a corner.</param>
+    public static double LidPart(double part, double corner) =>
+        (part < RoundUntil ? part / RoundUntil * RoundWide : RoundWide + (part - RoundUntil) / (1 - RoundUntil) * (corner - RoundWide)) / corner;
+
+    /// <summary>The other way around: the latitude at a part of the way to the edge.</summary>
+    static double PartAt(double way, double corner)
+    {
+        double round = way * corner;
+        return round < RoundWide ? round / RoundWide * RoundUntil : RoundUntil + (round - RoundWide) / (corner - RoundWide) * (1 - RoundUntil);
+    }
+
+    /// <summary>From 0 to 1: the sea around a round island, for land that would still go out too far.</summary>
+    public static double RoundSea(double round, double wild) => GameMath.SmoothStep(GameMath.Clamp((round + 0.08 * wild - RoundWide + 0.03) / 0.06, 0, 1));
     /// <summary>How wide and long a lid is.</summary>
     public static int Lid => Period / 4;
     public static int LidWest => Strip;
@@ -251,7 +278,13 @@ public static class Globe
         (x, z) = HomeStep(x, z).To(x, z);
         int lid = LidAt(z);
         if (lid == 0) return Latitude(z) * (Islands ? LidLatitude : 1);
-        return lid * (1 - (1 - LidLatitude) * Math.Min(1, FromPole(x, z)));
+        double part = Math.Min(1, FromPole(x, z));
+        if (RoundPoles && part > 0)
+        {
+            var (dx, dz) = PoleOffset(x, z);
+            part = Math.Min(1, PartAt(part, Math.Sqrt(dx * dx + dz * dz) / Math.Max(Math.Abs(dx), Math.Abs(dz))));
+        }
+        return lid * (1 - (1 - LidLatitude) * part);
     }
 
     /// <summary>The real land at a longitude (0 to 1, from the west end) and latitude (-1 to 1).</summary>
@@ -263,7 +296,9 @@ public static class Globe
         if (Math.Abs(latitude) <= edge) return (West + around * Period, North + GameMath.Clamp((1 - latitude / edge) / 2, 0, 0.99999) * (South - North));
         bool north = latitude > 0;
         var (dx, dz) = OnSquare(around);
-        double half = Lid / 2.0 * Math.Min((1 - Math.Abs(latitude)) / (1 - edge), 0.99999);
+        double part = (1 - Math.Abs(latitude)) / (1 - edge);
+        if (RoundPoles) part = LidPart(part, Math.Sqrt(dx * dx + dz * dz));
+        double half = Lid / 2.0 * Math.Min(part, 0.99999);
         return (LidWest + Lid / 2.0 + dx * half, LidNorth(north) + Lid / 2.0 + dz * half * (north ? 1 : -1));
     }
 
@@ -362,6 +397,7 @@ public static class Globe
         TerrainVersion = config.GetInt(TerrainKey, 1);
         Length = config.GetInt(LengthKey, 0);
         Islands = TerrainVersion >= 6 && config.GetBool(IslandsKey);
+        RoundPoles = Islands && config.GetBool(RoundKey);
         HasTimeZones = HasClimate && config.GetBool(TimeZones.ConfigKey);
         FindSteps();
         TallWorld.Set(Enabled ? config.GetInt(TallWorld.ConfigKey) : 0);

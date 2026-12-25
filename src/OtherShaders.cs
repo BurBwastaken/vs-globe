@@ -144,6 +144,7 @@ public static class OtherShaders
 
     public static string Fragment(string code, string name, bool agx, ILogger logger = null)
     {
+        code = DustCloud.SoftRim(code);
         if (name == "cloudvolumetric") code = Clouds.AddGlobe(code, logger);
         if (name == "cloudmap") code = Clouds.TurnWaves(code);
         if (name is "clouds" or "cloudvolumetric") code = Clouds.FadeInSpace(code);

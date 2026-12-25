@@ -67,13 +67,16 @@ public class LandScouts : IDisposable
             return null;
         }
         api.Logger.Notification("[vsglobe] The globe screen shows the real land, shaped by {0}.", shapers.Count == 0 ? "the game" : string.Join(", ", shapers.Select(mod => mod.Info.Name)));
-        return new LandScouts(api, shapers, mapSizeY, found);
+        bool any = shapers.Count > 0;
+        // River Atlas first looks for rivers around the start, and a helper would wait for that forever. The hills are nearly the same without it
+        shapers.RemoveAll(mod => mod.Info.ModID == "riveratlas");
+        return new LandScouts(api, shapers, mapSizeY, found) { HasLandMods = any };
     }
 
     /// <summary>Whether a mod shapes the land.</summary>
     public static bool AnyLandMod(ICoreAPI api) => api.ModLoader.Mods.Any(ShapesLand);
 
-    public bool HasLandMods { get; }
+    public bool HasLandMods { get; private init; }
 
     static string ServerProgram()
     {
@@ -129,7 +132,6 @@ public class LandScouts : IDisposable
     {
         logger = api.Logger;
         this.found = found;
-        HasLandMods = shapers.Count > 0;
         string all = Path.Combine(GamePaths.Cache, "vsglobe-scouts");
         // From a game that was closed in a hard way. One that is still in use can't be removed on Windows.
         if (Directory.Exists(all))

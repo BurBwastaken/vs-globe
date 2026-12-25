@@ -56,12 +56,32 @@ public class MirrorSystem : ModSystem
     // Before the world generators (0.0) so the globe is set up when they start
     public override double ExecuteOrder() => -0.5;
 
+    /// <summary>
+    /// Mods that already look at the size and seed of the world in their Start, and can't have those changed afterwards. With River Atlas
+    /// the game stopped with "world mismatch". Without such a mod it is better to choose later: the helpers of the globe screen then have
+    /// their slow work behind them.
+    /// </summary>
+    static readonly string[] NeedsSizeEarly = { "riveratlas" };
+    bool chosenEarly, cancelled;
+
+    public override void Start(ICoreAPI api)
+    {
+        if (api is not ICoreServerAPI here || !NeedsSizeEarly.Any(api.ModLoader.IsModEnabled)) return;
+        sapi = here;
+        server = (ServerMain)api.World;
+        chosenEarly = true;
+        ChooseWorld();
+        // The game took the size from the save before this. Without a new height River Atlas still stops, and the sea would be too low
+        if (!cancelled) server.WorldMap.Init(SaveData.MapSizeX, SaveData.MapSizeY, SaveData.MapSizeZ);
+    }
+
     public override void StartServerSide(ICoreServerAPI api)
     {
         sapi = api;
         server = (ServerMain)api.World;
         Patches.Acquire(api.Logger, client: false);
-        SetUp();
+        if (!chosenEarly) ChooseWorld();
+        if (!cancelled) SetUp();
     }
 
     public ServerMain Server => server;
@@ -70,7 +90,8 @@ public class MirrorSystem : ModSystem
 
     int SavedWidth() => SaveData.MapSizeX;
 
-    void SetUp()
+    /// <summary>For a new world: whether it becomes a globe, how big, and with which land.</summary>
+    void ChooseWorld()
     {
         var save = sapi.WorldManager.SaveGame;
         // Not WorldManager.MapSizeX: for a new world that still holds the default size at this point
@@ -89,6 +110,7 @@ public class MirrorSystem : ModSystem
             if (answer == GlobeAnswer.Cancelled)
             {
                 Globe.Disable();
+                cancelled = true;
                 return;
             }
             config.RemoveAttribute(UndecidedKey);
@@ -132,7 +154,13 @@ public class MirrorSystem : ModSystem
             // Once more when it is known where the world starts
             sapi.Event.ServerRunPhase(EnumServerRunPhase.RunGame, Keep);
         }
+    }
 
+    void SetUp()
+    {
+        var save = sapi.WorldManager.SaveGame;
+        int width = SavedWidth();
+        var config = save.WorldConfiguration;
         if (!Globe.ReadConfig(config, width))
         {
             Globe.Disable();

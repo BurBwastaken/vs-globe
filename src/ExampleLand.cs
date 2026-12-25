@@ -188,6 +188,7 @@ public class ExampleLand : LandPicture
         var coast = PolarSea.Coast(seed, lid);
         // With real heights the climate knows how high the land really is
         bool metres = planet is { IsEarth: true } && RealHeights.Suits(look, around);
+        bool roundPoles = planet is { IsMade: true };
         double rocks = 0.62 + (0.3 - look.Hills) * 0.22;
         var waterInRow = new double[Height];
 
@@ -204,11 +205,16 @@ public class ExampleLand : LandPicture
             {
                 double along = (column + 0.5) / Width, longitude = along * 2 * Math.PI, mapX = size.Strip + along * around;
                 double x = Math.Cos(longitude) * around1, y = Math.Sin(longitude) * around1;
-                double polar, cold = latitude, warm = 0.5, wet = 0.5;
+                double round = 0, polar, cold = latitude, warm = 0.5, wet = 0.5;
                 if (onLid)
                 {
                     var (dx, dz) = Globe.OnSquare(along);
-                    double fromPole = Math.Sqrt(dx * dx + dz * dz) * square;
+                    if (roundPoles)
+                    {
+                        square = Globe.LidPart((1 - Math.Abs(latitude)) / (1 - Globe.LidLatitude), Math.Sqrt(dx * dx + dz * dz));
+                        edge = (1 - square) * lid / 2;
+                    }
+                    double fromPole = round = Math.Sqrt(dx * dx + dz * dz) * square;
                     double lidZ = size.Length + size.Strip + (north ? 0 : Globe.RoomFor(lid, size.Strip)) + lid / 2.0 + dz * square * lid / 2 * (north ? 1 : -1);
                     polar = PolarSea.OnLid(lid, edge, fromPole * lid / 2, coast.Noise(size.Strip + lid / 2.0 + dx * square * lid / 2, lidZ) - 0.5);
                     cold = LatitudeLayer.RoundLatitude(square, Math.Min(1, fromPole));
@@ -227,7 +233,7 @@ public class ExampleLand : LandPicture
                 {
                     double level = planet.At(along, latitude), rise = planet.Rise(level, room), steep = Math.Min(20, 2 + pixel / 8);
                     double wild = onLid ? coast.Noise(x, y, z) - 0.5 : coast.Noise(mapX, mapZ) - 0.5;
-                    rise = GameMath.Lerp(rise, -PolarSea.Depth, PolarSea.Narrow(lid, edge, wild));
+                    rise = GameMath.Lerp(rise, -PolarSea.Depth, onLid && roundPoles ? Math.Max(PolarSea.Narrow(lid, edge, wild), Globe.RoundSea(round, wild)) : PolarSea.Narrow(lid, edge, wild));
                     bool under = rise < 0;
                     if (under) wetPixels++;
                     double cooler = temperature - (metres ? Math.Max(0, level) * RealHeights.Highest * EarthClimate.Lapse : Math.Max(0, rise) / 1.5 / 4.25), west = planet.Rise(planet.At(along - 1.0 / Width, latitude), room);

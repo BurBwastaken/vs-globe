@@ -25,6 +25,8 @@ public class Planet
     /// <summary>2 has detail between the dots of the picture, 3 has hills that are nearly as high as real ones. 4 is the mod's own land,
     /// 5 has lakes and rivers above the sea in it, and 6 has steep and bare mountains. 7 is a picture again: real hills keep their real
     /// height for longer, and high land isn't colder and wetter than it really is. 8 is the Earth, with its real climates.</summary>
+    /// <summary>Since 1.1 made land has round islands at the poles. For the rest it is the same as MadeVersion.</summary>
+    const byte RoundMade = 9;
     const byte Version = 8, PictureVersion = 7, OldMade = 4, MadeVersion = 6;
     /// <summary>In blocks: the deepest sea floor, and how much of the sky stays free above the highest mountain.</summary>
     const int Deepest = 50, Sky = 22;
@@ -212,11 +214,12 @@ public class Planet
     {
         save.WorldConfiguration.SetString(NameKey, PlanetPicture.TitleOf(name));
         save.WorldConfiguration.SetDouble(MountainsKey, mountains);
+        if (shapes != null) save.WorldConfiguration.SetBool(Globe.RoundKey, true);
         using var to = new MemoryStream();
         using (var zip = new DeflateStream(to, CompressionLevel.Optimal, true))
         using (var write = new BinaryWriter(zip))
         {
-            write.Write(shapes != null ? MadeVersion : name == PlanetPicture.Earth ? Version : PictureVersion);
+            write.Write(shapes != null ? RoundMade : name == PlanetPicture.Earth ? Version : PictureVersion);
             write.Write(width);
             write.Write(height);
             Pack(write, level);
@@ -265,7 +268,8 @@ public class Planet
         if (data == null) return;
         using var read = new BinaryReader(new DeflateStream(new MemoryStream(data), CompressionMode.Decompress));
         byte version = read.ReadByte();
-        if (version > Version) throw new InvalidDataException("This planet was made with a newer version of VS Globe.");
+        if (version > RoundMade) throw new InvalidDataException("This planet was made with a newer version of VS Globe.");
+        if (version == RoundMade) version = MadeVersion;
         int width = read.ReadInt32(), height = read.ReadInt32();
         var level = Unpack(read, width, height);
         Current = new Planet(width, height, level, save.WorldConfiguration.GetDouble(MountainsKey, GlobeLook.PlanetMountains));

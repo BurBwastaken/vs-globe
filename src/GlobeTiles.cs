@@ -142,6 +142,7 @@ public class GlobeTiles
                 float far = Math.Min(0.9999f, (MathF.PI / 2 - Math.Abs(latitude)) / (MathF.PI / 2 - edge)), side = turn * 8 - 3;
                 if (side < -1) side += 8;
                 float dx = side < 1 ? side : side < 3 ? 1 : side < 5 ? 4 - side : -1, dz = side < 1 ? 1 : side < 3 ? 2 - side : side < 5 ? -1 : side - 6;
+                if (Globe.RoundPoles) far = Math.Min(0.9999f, (float)Globe.LidPart(far, MathF.Sqrt(dx * dx + dz * dz)));
                 x = Math.Max(0, (int)((1 + dx * far) / 2 * dotsLid));
                 z = Math.Max(0, (int)((1 + (latitude > 0 ? dz : -dz) * far) / 2 * dotsLid)) + (int)(dotsTall + (latitude > 0 ? 0 : dotsLid));
             }

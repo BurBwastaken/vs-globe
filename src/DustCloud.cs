@@ -1,7 +1,9 @@
 using System;
+using System.Text.RegularExpressions;
 using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.API.MathTools;
+using Vintagestory.Client.NoObf;
 using Vintagestory.GameContent;
 
 namespace VSGlobe;
@@ -38,6 +40,31 @@ public static class DustCloud
     }
 
     static void PutBack(ModSystemDevastationEffects __instance, Vec3d __state) => __instance.DevaLocationPresent = __state;
+
+    const string SoftUniform = "vsglobeSoftDust";
+    static readonly Regex Amount = new(@"\bfogamount\s*(\+?=)\s*(thc|\(t1 - t0\))\s*\*\s*density;");
+
+    /// <summary>
+    /// The ball is so big that a look just past its rim already goes through hundreds of blocks of dust. So it had a hard edge, a line
+    /// right across the sea and the sky. Now the dust gets thinner towards the rim.
+    /// (The game doubles the amount, so half of it already hides everything.) Goes into every shader that draws the ball.
+    /// </summary>
+    public static string SoftRim(string code)
+    {
+        if (code.Contains(SoftUniform) || !code.Contains("uniform float fogSpheres[")) return code;
+        string soft = Amount.Replace(code, "fogamount $1 globeRim($2 * density, dot(L, L) - tca * tca, radius);");
+        return soft == code ? code : Curve.AtTheTop(soft, "\nuniform float " + SoftUniform + ";\n"
+            + "float globeRim(float dust, float past, float radius) {\n"
+            + "\tif (" + SoftUniform + " <= 0.0) return dust;\n"
+            + "\tfloat deep = clamp(1.0 - past / (radius * radius), 0.0, 1.0);\n"
+            + "\treturn min(dust, 1.0) * 0.5 * (smoothstep(0.0, 0.8, deep) + smoothstep(0.6, 1.0, deep));\n"
+            + "}\n");
+    }
+
+    internal static void Send(ShaderProgramBase program)
+    {
+        if (program.HasUniform(SoftUniform)) program.Uniform(SoftUniform, Globe.Enabled ? 1f : 0f);
+    }
 
     static void Sink(ModSystemDevastationEffects __instance)
     {

@@ -19,6 +19,7 @@ uniform float recentWarmth;
 // Next to a polar area there is land on four sides, and these are the lines where this one ends
 uniform vec4 leftEnd;
 uniform vec4 rightEnd;
+uniform vec4 bandEnd;
 // The ice on the game's water: colour, and how much of it isn't see-through. And the same for the water
 uniform vec4 iceColor;
 uniform float waterSolid;
@@ -60,6 +61,7 @@ centroid in float cold;
 centroid in float wet;
 in vec3 spot;
 flat in int kind;
+flat in float twice;
 
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outGlow;
@@ -182,12 +184,13 @@ vec3 waterLook(vec3 water, float ice, float away) {
 #endif
 
 	float part = away / viewDistance;
-	if (part > 0.86 || nearEdge < 0.7 * viewDistance) return whole;
+	// From under water, and in fog as thick as that, there is nothing below it to see. Taking the fog away again would leave black
+	if (part > 0.86 || nearEdge < 0.7 * viewDistance || cameraUnderwater > 0.0 || fog > 0.99) return whole;
 	float left = min(facing, 20.0 * (1.05 - part) - 5.0);
 	float over = left < 0.00625 ? 0.0 : min(1.0, waterCover(left) + fog), icedOver = iced * clamp(17.0 - 20.0 * part, 0.0, 1.0);
 	vec3 below = (whole - frozen * icedOver) / max(1.0 - icedOver, 0.05);
 	below = (below - surface * over) / max(1.0 - over, 0.05);
-	return clamp(below, vec3(0.0), vec3(1.0));
+	return mix(clamp(below, vec3(0.0), vec3(1.0)), whole, smoothstep(0.85, 0.99, fog));
 }
 
 float cloudAt(ivec2 square) {
@@ -208,9 +211,10 @@ float cloudShadow() {
 
 void main()
 {
+	if (twice > 0.5) discard;
 	float away = length(flatPos);
 	if (away < nearEdge || away > farEdge) discard;
-	if (min(dot(flatPos, leftEnd.xy) + leftEnd.z, dot(flatPos, rightEnd.xy) + rightEnd.z) < 0.0) discard;
+	if (min(min(dot(flatPos, leftEnd.xy) + leftEnd.z, dot(flatPos, rightEnd.xy) + rightEnd.z), dot(flatPos, bandEnd.xy) + bandEnd.z) < 0.0) discard;
 
 	// Where the land behind it takes over, it goes over into that one little square after the other
 	if (under > 0.0 && wideCell <= 0.0) {
@@ -224,6 +228,8 @@ void main()
 	// Snow lies where it has been freezing for days, and water freezes over a bit later
 	float freezing = 0.333 - (cold + recentWarmth);
 	bool water = (kind & 1) != 0;
+	// Every piece of the sea has short sides that go down, so there are no gaps between them. From under water you would see those
+	if (water && up < 0.5 && cameraUnderwater > 0.0) discard;
 	// Salt water doesn't freeze. Where it is coldest the land is made with ice on the water, and that only melts slowly once somebody is
 	// there. So it stays until it is really warm, from 8 to 14 degrees
 	bool frozen = (kind & 4) != 0 || (kind & 16) != 0 && cold < 0.083;
