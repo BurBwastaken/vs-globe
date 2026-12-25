@@ -1,0 +1,4 @@
+using System.IO;using System.Text.RegularExpressions;
+string Inc(string c)=>Regex.Replace(c,@"^#include\s+(.*)",q=>Inc(File.ReadAllText("/home/user/vs/srv27/assets/game/shaderincludes/"+q.Groups[1].Value.Trim())),RegexOptions.Multiline);
+foreach(var (n,f) in new[]{("game","/home/user/vs/srv27/assets/game/shaders/cloudvolumetric.fsh"),("valk","/home/user/fuzzy/assets/game/shaders/cloudvolumetric.fsh"),("valk2","/home/user/fuzzy/assets/valksshaderclouds/shaders/cloudvolumetric.fsh"),("valkdrx","/home/user/fuzzy/assets/valksshaderclouds/shaders/cloudvolumetricdrx.fsh")}){var c=Inc(File.ReadAllText(f));var b=VSGlobe.Clouds.AddGlobe(c);System.Console.WriteLine(n+" changed "+(b!=c));File.WriteAllText(n+".old.frag",c);File.WriteAllText(n+".new.frag",b);}
+foreach(var (v,far) in new[]{(1536,4096),(512,4096),(512,0),(256,6000),(1536,12000)})System.Console.WriteLine($"view {v} far {far}: squares {VSGlobe.Clouds.Squares(8*v,far)}, was {VSGlobe.Clouds.Squares(8*v,0)}");

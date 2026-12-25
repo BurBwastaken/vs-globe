@@ -1,0 +1,3 @@
+using VSGlobe;
+/// Short forms for ways without quarter turns
+static class Ext { public static double ToX(this Step s,double x)=>s.ToX(x,0); public static double ToZ(this Step s,double z)=>s.ToZ(0,z); public static int ChunkX(this Step s,int x)=>s.ChunkX(x,0); public static int ChunkZ(this Step s,int z)=>s.ChunkZ(0,z); }

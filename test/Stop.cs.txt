@@ -1,0 +1,4 @@
+using System; using Vintagestory.API.Common; using Vintagestory.API.Server; using Vintagestory.Server; 
+// STOP=seconds: stops the server the way single player does, with the last save
+public class StopTest : ModSystem { public override bool ShouldLoad(EnumAppSide s)=>s==EnumAppSide.Server&&Environment.GetEnvironmentVariable("STOP")!=null;
+ public override void StartServerSide(ICoreServerAPI api){ int n=int.Parse(Environment.GetEnvironmentVariable("STOP")); api.Event.ServerRunPhase(EnumServerRunPhase.RunGame,()=>api.Event.RegisterCallback(_=>{ api.Logger.Notification("[T] stopping"); var s=(ServerMain)api.World; s.exitState??=new GameExitState(); s.Stop("Exit request by client",EnumExitMode.SoftExit); api.Logger.Notification("[T] stopped"); },n*1000)); } }

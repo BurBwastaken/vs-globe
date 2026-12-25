@@ -1,0 +1,273 @@
+using System; using System.Linq; using System.Reflection; using System.Collections.Generic;
+using Vintagestory.API.Common; using Vintagestory.API.MathTools; using Vintagestory.API.Server; using Vintagestory.API.Datastructures; using Vintagestory.API.Common.Entities;
+using VSGlobe;
+public partial class T : ModSystem {
+  ICoreServerAPI api; int cz0=15, cz1=17, ZM=512; long l; int stage=0; int wait=0;
+  public override bool ShouldLoad(EnumAppSide s)=>s==EnumAppSide.Server;
+  public override double ExecuteOrder()=>1.5;
+  public override void StartPre(ICoreAPI a){ if(int.TryParse(Environment.GetEnvironmentVariable("TERRAIN"),out int t)) Globe.NewestTerrain=t; if(int.TryParse(Environment.GetEnvironmentVariable("THREADS"),out int th)) ServerSpeed.Threads=th; ServerSpeed.MakeEverything=Environment.GetEnvironmentVariable("OLDWAY")!=null; }
+  /// Someone who flew far into the copies may still go home, but nowhere else
+  void Deep(){ if(!Globe.Enabled) return; var r=new Random(9); int n=0,bad=0,wrong=0,L=api.WorldManager.MapSizeZ; for(int k=0;k<200000;k++){ double x=r.NextDouble()*Globe.Width,z=r.NextDouble()*L; var h=Globe.HomeStep(x,z); if(h.IsNone) continue; var (hx,hz)=h.To(x,z); n++; double a=r.NextDouble()*40-20,b=r.NextDouble()*40-20; if(Globe.CrossingBetween(x,z,hx+a,hz+b)!=h&&Globe.DistanceToSeam(x,z)>70) bad++; if(Globe.DistanceToSeam(x,z)>200&&!Globe.CrossingBetween(x,z,hx+300,hz).IsNone) wrong++; } A(n>0&&bad==0&&wrong==0,$"going home from deep in a copy: {n} places, refused {bad}, allowed to somewhere else {wrong}"); }
+  void P(string s)=>api.Logger.Notification("[T] "+s);
+  void A(bool ok,string s)=>P((ok?"PASS ":"FAIL ")+s);
+  public override void StartServerSide(ICoreServerAPI a){ api=a;
+    a.Event.ServerRunPhase(EnumServerRunPhase.RunGame,()=>{
+      if(Environment.GetEnvironmentVariable("PLACETEST")!=null||Environment.GetEnvironmentVariable("HASH")!=null||Environment.GetEnvironmentVariable("WIDETEST")!=null||Environment.GetEnvironmentVariable("SIGHTTEST")!=null||Environment.GetEnvironmentVariable("COPYTEST")!=null||Environment.GetEnvironmentVariable("ERUPTTEST")!=null||Environment.GetEnvironmentVariable("FLYTEST")!=null||Environment.GetEnvironmentVariable("STORYTEST")!=null||Environment.GetEnvironmentVariable("DRYTEST")!=null||Environment.GetEnvironmentVariable("BIOMETEST")=="1"||Environment.GetEnvironmentVariable("SCOUT")!=null) return; Deep(); if(Environment.GetEnvironmentVariable("BENCH")!=null){ Bench(); return; } if(Environment.GetEnvironmentVariable("TELE")!=null){ Teleports(); return; } if(Environment.GetEnvironmentVariable("FAROUT")!=null){ Falling(); return; } if(Environment.GetEnvironmentVariable("SKETCH")!=null){ Sketch(); return; } if(Environment.GetEnvironmentVariable("QUICK")!=null){ QuickCheck(); return; } if(Environment.GetEnvironmentVariable("FARSIM")!=null){ FarSim(); return; } if(Environment.GetEnvironmentVariable("MEASURE")!=null||Environment.GetEnvironmentVariable("FAR")!=null) return; P("seed "+a.World.Seed); P($"enabled={Globe.Enabled} W={Globe.Width} S={Globe.Strip} P={Globe.Period}");
+      if(!Globe.Enabled){ api.Server.ShutDown(); return; }
+      if(Environment.GetEnvironmentVariable("POLES")=="2"){ DarkStart(); return; } if(Environment.GetEnvironmentVariable("POLES")!=null){ if(Globe.Islands) IslandsStart(); else PolesStart(); return; }
+      if(Globe.Islands&&Globe.Strip>512){ ZM=Globe.Strip+512; cz0=ZM/32-1; cz1=ZM/32+1; }
+      if(Globe.HasPoles&&Globe.Width!=1024){ ZM=Globe.Strip+512; cz0=ZM/32-1; cz1=ZM/32+1; } int wc=Globe.West/32,ec=Globe.East/32,pc=Globe.Period/32; var parts=Globe.Width<=4096?new[]{(0,Globe.Width/32-1)}:new[]{(0,3),(pc,pc+3),(wc-10,wc+9),(ec-10,ec+9)}; int left=parts.Length;
+      foreach(var part in parts) a.WorldManager.LoadChunkColumnPriority(part.Item1,cz0,part.Item2,cz1,new ChunkLoadOptions{KeepLoaded=true,OnLoaded=()=>{ if(--left>0) return; P("loaded"); if(Globe.Width!=1024){ a.Event.RegisterCallback(_=>{ try{SeamLand(); Weather();}catch(Exception e){P("FAIL "+e);} try{ if(Globe.HasPoles) Zones(); }catch(Exception e){P("FAIL zones "+e);} P(MirrorSystem.Instance.Check()); P("light: "+LightDiff(api)); P("done"); api.Server.ShutDown(); },15000); return; } l=a.Event.RegisterGameTickListener(Tick,1000);}});
+    });
+  }
+  int B(int x,int y,int z,int layer=1)=>api.World.BlockAccessor.GetBlock(new BlockPos(x,y,z,0),layer).Id;
+  BlockPos cp,sp; 
+  void Tick(float dt){
+    var ba=api.World.BlockAccessor;
+    var ms=MirrorSystem.Instance;
+    if(stage==0){ if(ms.MirroredCount<16*(cz1-cz0+1) && wait++<60) return; P(ms.Check()); 
+      // seam heights + climate
+      var h=new List<string>(); int maxstep=0, inner=0, near=0; int soil=0,n=0;
+      for(int z=cz0*32;z<(cz1+1)*32;z++){ int e=ba.GetTerrainMapheightAt(new BlockPos(767,0,z,0)), w=ba.GetTerrainMapheightAt(new BlockPos(768,0,z,0)); int e2=ba.GetTerrainMapheightAt(new BlockPos(766,0,z,0)); maxstep=Math.Max(maxstep,Math.Abs(e-w)); inner=Math.Max(inner,Math.Abs(e-e2)); if(z%16==0)h.Add(e+"/"+w); for(int q=1;q<=12;q++){ int H(int x)=>ba.GetTerrainMapheightAt(new BlockPos(x,0,z,0)); near=Math.Max(near,Math.Max(Math.Abs(H(767-q)-H(766-q)),Math.Abs(H(768+q)-H(769+q)))); } n++; if(B(767,e,z)==B(768,w,z)) soil++; }
+      try{Climates();}catch(Exception e){P("FAIL "+e);} SameMaps(); A(maxstep<=near+2,$"seam step {maxstep} (biggest nearby {near}, normal neighbour step {inner}); top block equal {soil}/{n}; {string.Join(" ",h)}");
+    { foreach(int X in new[]{735,767,703}){ var d=new Dictionary<string,int>(); int t=0; for(int z=cz0*32;z<(cz1+1)*32;z++) for(int y2=2;y2<100;y2++){ int a1=B(X,y2,z),b1=B(X+1,y2,z); if(a1!=b1){ t++; var kk=ba.GetBlock(a1).Code.Path+">"+ba.GetBlock(b1).Code.Path; d[kk]=d.GetValueOrDefault(kk)+1; } } P("edge "+X+": "+t+" "+string.Join(", ",d.OrderByDescending(q=>q.Value).Take(8).Select(q=>q.Key+" "+q.Value))); } }
+    P("terrain version "+Globe.TerrainVersion); { int[] rk=new int[2],air=new int[2],wat=new int[2]; int nc=0; foreach(var pr in new[]{(767,768),(765,766)}){ int k=nc++; for(int z=cz0*32;z<(cz1+1)*32;z++) for(int y2=2;y2<100;y2++){ int a1=B(pr.Item1,y2,z),b1=B(pr.Item2,y2,z); if((a1==0)!=(b1==0)) air[k]++; if(a1!=b1) rk[k]++; if((B(pr.Item1,y2,z,2)==0)!=(B(pr.Item2,y2,z,2)==0)) wat[k]++; } }
+        P($"underground at the seam: cave walls {air[0]}, different blocks {rk[0]}, water edges {wat[0]}; two blocks before it: {air[1]}, {rk[1]}, {wat[1]}"); A(air[0]<=air[1]*2+60,"caves run on through the seam"); }
+      string row=""; for(int x=600;x<940;x+=12) row+=ba.GetTerrainMapheightAt(new BlockPos(x,0,512,0))+" "; P("heights x600..940: "+row);
+      string cl=""; int cm=0; int? prev=null; for(int x=640;x<900;x+=8){ var c=ba.GetClimateAt(new BlockPos(x,110,512,0),EnumGetClimateMode.WorldGenValues); cl+=$"{c.Temperature:0.0}/{c.Rainfall:0.00} "; } P("climate "+cl);
+      float md=0; for(int x=520;x<760;x+=4){ } for(int x=0;x<256;x+=5){ var c1=ba.GetClimateAt(new BlockPos(x+4,110,512,0),EnumGetClimateMode.WorldGenValues); var c2=ba.GetClimateAt(new BlockPos(x+4+512,110,512,0),EnumGetClimateMode.WorldGenValues); md=Math.Max(md,Math.Abs(c1.Temperature-c2.Temperature)+Math.Abs(c1.Rainfall-c2.Rainfall)); } A(md<0.01,$"west strip climate equals source, max diff {md}");
+      // edits both ways
+      int y=ba.GetRainMapHeightAt(780,512)+3; sp=new BlockPos(780,y,512,0); cp=new BlockPos(268,y,520,0);
+      ba.SetBlock(api.World.GetBlock(new AssetLocation("rock-granite")).Id,sp);
+      ba.SetBlock(api.World.GetBlock(new AssetLocation("rock-granite")).Id,cp);
+      var chest=api.World.GetBlock(new AssetLocation("chest-east")); P("chest "+chest?.EntityClass);
+      ba.SetBlock(chest.Id,sp.AddCopy(3,0,0));
+      var water=api.World.GetBlock(new AssetLocation("water-still-7")); ba.SetBlock(water.Id,sp.AddCopy(0,5,0),BlockLayersAccess.Fluid);
+      var bulk=api.World.BulkBlockAccessor; bulk.SetBlock(api.World.GetBlock(new AssetLocation("glass-plain")).Id,cp.AddCopy(0,4,0)); P("bulk n="+bulk.Commit().Count);
+      var et=api.World.GetEntityType(new AssetLocation("chicken-rooster")) ?? api.World.EntityTypes.First(q=>q.Code.Path.StartsWith("chicken")||q.Code.Path.StartsWith("hare")); 
+      ent=api.World.ClassRegistry.CreateEntity(et); ent.Pos.SetPos(790,y+1,515); api.World.SpawnEntity(ent);
+      stage=1; wait=0; return; }
+    if(stage==1){ if(wait++<2) return;
+      A(ba.GetBlock(sp.AddCopy(-512,0,0)).Code.Path=="rock-granite","strip edit -> real");
+      A(ba.GetBlock(cp.AddCopy(512,0,0)).Code.Path=="rock-granite","real edit -> strip");
+      A(ba.GetBlock(cp.AddCopy(512,4,0)).Code.Path=="glass-plain","bulk edit -> strip: real="+ba.GetBlock(cp.AddCopy(0,4,0)).Code+" strip="+ba.GetBlock(cp.AddCopy(512,4,0)).Code);
+      A(ba.GetBlock(sp.AddCopy(-512,5,0),2).Code.Path.StartsWith("water"),"water -> real: "+ba.GetBlock(sp.AddCopy(-512,5,0),2).Code);
+      var b1=ba.GetBlockEntity(sp.AddCopy(3,0,0)) as IBlockEntityContainer; var b2=ba.GetBlockEntity(sp.AddCopy(3-512,0,0)) as IBlockEntityContainer;
+      A(b2!=null,"chest cloned"); 
+      if(b2!=null){ b2.Inventory[0].Itemstack=new ItemStack(api.World.GetBlock(new AssetLocation("rock-granite")),5); b2.Inventory[0].MarkDirty(); }
+      A(ent.Pos.X<300&&ent.Pos.X>260,"chicken moved to x="+ent.Pos.X);
+      ba.BreakBlock(sp,null); stage=2; wait=0; return; }
+    if(stage==2){ if(wait++<2) return;
+      A(ba.GetBlock(sp.AddCopy(-512,0,0)).Id==0,"break -> real");
+      var b1=ba.GetBlockEntity(sp.AddCopy(3,0,0)) as IBlockEntityContainer; A(b1?.Inventory[0].Itemstack?.StackSize==5,"chest contents real -> strip"); b1.Inventory[0].Itemstack.StackSize=2; b1.Inventory[0].MarkDirty(); stage=3; wait=0; return; }
+    if(stage==3){ if(wait++<2) return; var b2=ba.GetBlockEntity(sp.AddCopy(3-512,0,0)) as IBlockEntityContainer; A(b2?.Inventory[0].Itemstack?.StackSize==2,"chest contents strip -> real");
+      api.Event.UnregisterGameTickListener(l); try{Fake();}catch(Exception e){P("FAIL "+e);} try{Walk();}catch(Exception e){P("FAIL "+e);} try{Others();}catch(Exception e){P("FAIL "+e);} try{RopeTest();}catch(Exception e){P("FAIL "+e);} try{ToolTest();}catch(Exception e){P("FAIL "+e);} try{Weather();}catch(Exception e){P("FAIL "+e);}
+      P(ms.Check());
+      // send/keep wrappers
+      var pts=Patches.PointsToSend(23,16,3).Select(p=>p.X).ToHashSet(); A(pts.Contains(26)&&pts.Contains(10)&&pts.Contains(4),"send both sides: "+string.Join(",",pts.OrderBy(q=>q)));
+      var keep=new List<long>(); Patches.IndicesToKeep(keep,24,16,3,32); A(keep.Contains(16*32+8+3)&&keep.Contains(16*32+24+3),"keep both sides");
+      var f=typeof(Patches).GetField("meshingStrip",BindingFlags.NonPublic|BindingFlags.Static);
+      int h1=GameMath.MurmurHash3(300,5,500), o1=GameMath.oaatHash(300,5,500); uint u1=GameMath.oaatHashU(300,5,500); typeof(Patches).GetMethod("MeshStart",BindingFlags.NonPublic|BindingFlags.Static).Invoke(null,new object[]{812/32,15}); A(h1==GameMath.MurmurHash3(812,5,500)&&o1==GameMath.oaatHash(812,5,500)&&u1==GameMath.oaatHashU(812,5,500),"same hash in strip"); f.SetValue(null,false); A(h1!=GameMath.MurmurHash3(812,5,500),"hash normal outside");
+      P("done"); api.Server.ShutDown(); }
+  }
+  static object F(object o,string n){ for(var t=o.GetType();t!=null;t=t.BaseType){ var f=t.GetField(n,BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public|BindingFlags.DeclaredOnly); if(f!=null) return f.GetValue(o);} throw new Exception(n); }
+  static void S(object o,string n,object v){ for(var t=o.GetType();t!=null;t=t.BaseType){ var f=t.GetField(n,BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public|BindingFlags.DeclaredOnly); if(f!=null){ f.SetValue(o,v); return; } } throw new Exception(n); }
+  void Fake(){
+    var asm=typeof(Vintagestory.Server.ServerMain).Assembly; var srv=(Vintagestory.Server.ServerMain)api.World;
+    var U=(System.Func<Type,object>)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject;
+    // a pretend player standing 8 blocks before the seam: ask the game's own sender what it would send
+    var cl=(Vintagestory.Server.ConnectedClient)U(typeof(Vintagestory.Server.ConnectedClient)); cl.ChunkSent=new(); cl.MapChunkSent=new(); cl.MapRegionSent=new();
+    var wd=U(typeof(Vintagestory.Server.ServerWorldPlayerData)); var ep=new EntityPlayer(); ep.Pos.SetPos(760,120,512); 
+    S(cl,"worlddata",wd); S(wd,"Entityplayer",ep); 
+    var sys=((Array)F(srv,"Systems")).Cast<object>().First(q=>q?.GetType().Name=="ServerSystemSendChunks");
+    var m=sys.GetType().GetMethod("loadSendableChunksAtCurrentRadius",BindingFlags.NonPublic|BindingFlags.Instance);
+    for(int r=0;r<=1;r++){ cl.CurrentChunkSentRadius=r; m.Invoke(sys,new object[]{cl,5000,0}); }
+    var xs=new SortedSet<int>(); int cnt=0; foreach(var c in (System.Collections.IEnumerable)F(sys,"chunksToSend")){ xs.Add(((dynamic)F(c,"pos")).X); cnt++; } A(xs.SetEquals(new[]{6,7,8,22,23,24}),"game would send chunk columns x="+string.Join(",",xs)+" chunks="+cnt);
+    void Clr(){ foreach(var n in new[]{"chunksToSend","mapChunksToSend"}) F(sys,n).GetType().GetMethod("Clear").Invoke(F(sys,n),null); }
+    Clr(); var sp0=srv.DefaultSpawnPosition; A(srv.WorldMap.MapSizeX==Globe.Width,"globe width equals map width "+srv.WorldMap.MapSizeX); P("spawn "+sp0.X+","+sp0.Z);
+    foreach(double px in new[]{503.0,512,530,300,740}){ ep.Pos.SetPos(px,120,512); cl.ChunkSent.Clear(); xs.Clear(); for(int r=0;r<=1;r++){ cl.CurrentChunkSentRadius=r; m.Invoke(sys,new object[]{cl,5000,0}); } foreach(var c in (System.Collections.IEnumerable)F(sys,"chunksToSend")) xs.Add(((dynamic)F(c,"pos")).X); Clr(); int q=(int)px/32; A(xs.Contains(q-1)&&xs.Contains(q)&&xs.Contains(q+1),"standing at x="+px+" land on every side is sent: "+string.Join(",",xs)); }
+    foreach(var x in new[]{6,7,8,22,23,24,12,18}) cl.ChunkSent.Add(srv.WorldMap.ChunkIndex3D(x,3,16));
+    var un=((Array)F(srv,"Systems")).Cast<object>().First(q=>q?.GetType().Name=="ServerSystemUnloadChunks");
+    F(sys,"chunksToSend").GetType().GetMethod("Clear").Invoke(F(sys,"chunksToSend"),null); F(sys,"mapChunksToSend").GetType().GetMethod("Clear").Invoke(F(sys,"mapChunksToSend"),null);
+    // client side: do all private fields resolve, and does the camera stay continuous over a crossing?
+    System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(ClientCrossing).TypeHandle); P("PASS client fields resolve");
+    var game=(Vintagestory.Client.NoObf.ClientMain)U(typeof(Vintagestory.Client.NoObf.ClientMain)); var cam=(Vintagestory.Client.NoObf.PlayerCamera)U(typeof(Vintagestory.Client.NoObf.PlayerCamera)); game.MainCamera=cam; S(cam,"prevPos",new Vec3d(771.9,120,512));
+    game.shUniforms=(Vintagestory.API.Client.DefaultShaderUniforms)U(typeof(Vintagestory.API.Client.DefaultShaderUniforms)); game.shUniforms.playerReferencePos=new Vec3d(512,0,512); game.shUniforms.playerReferencePosForFoam=new Vec3d(700,0,512);
+    var p=new EntityPlayer(); p.Pos.SetPos(772.1,120,512); p.Pos.Motion.X=0.1; p.CameraPos=new Vec3d(772,121,512); var pp=new EntityProperties{Server=new EntityServerProperties(new JsonObject[0],new Dictionary<string,JsonObject>()),Client=null}; typeof(Entity).GetProperty("Properties").GetSetMethod(true).Invoke(p,new object[]{pp}); 
+    p.Properties.Server.Behaviors.Clear(); p.World=srv; 
+    var phys=(Vintagestory.GameContent.EntityBehaviorPlayerPhysics)U(typeof(Vintagestory.GameContent.EntityBehaviorPlayerPhysics)); S(phys,"prevPos",new Vec3d(771.9,120,512)); p.Properties.Server.Behaviors.Add(phys);
+    var cc=new ClientCrossing(); var capi=DispatchProxy.Create<Vintagestory.API.Client.ICoreClientAPI,Px>(); ((Px)(object)capi).World=game; S(cc,"capi",capi);
+    Step off=Globe.JumpOffset(p.Pos.X); typeof(ClientCrossing).GetMethod("Shift",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(cc,new object[]{p,off}); S(cc,"capi",null);
+    A(off==new Step(false,-512,0)&&Math.Abs(p.Pos.X-260.1)<1e-9&&p.Pos.Motion.X==0.1&&((Vec3d)F(cam,"prevPos")).X==771.9-512&&((Vec3d)F(phys,"prevPos")).X==771.9-512&&game.shUniforms.playerReferencePos.X==0&&game.shUniforms.playerReferencePosForFoam.X==188,"crossing shifts everything by one world width and keeps speed");
+    A(Globe.JumpOffset(260.1)==0&&Globe.JumpOffset(251.9)==512&&Globe.JumpOffset(763.9)==0,"no bouncing back");
+  }
+  // The game's own server code receives the positions of a player who walks around the world
+  void Walk(){
+    var srv=(Vintagestory.Server.ServerMain)api.World; System.Func<Type,object> U=System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject;
+    var udp=((Array)F(srv,"Systems")).Cast<object>().Append(null).FirstOrDefault(q=>q is Vintagestory.Server.Systems.ServerUdpNetwork) ?? F(srv,"ServerUdpNetwork");
+    EntityPlayer Mk(){ var e=new EntityPlayer(); var pp=new EntityProperties{Server=new EntityServerProperties(new JsonObject[0],new Dictionary<string,JsonObject>()),Client=null,Code=new AssetLocation("player")}; typeof(Entity).GetProperty("Properties").GetSetMethod(true).Invoke(e,new object[]{pp}); e.Properties.Server.Behaviors.Clear(); e.World=srv; e.Api=api; return e; }
+    var se=Mk(); var ce=Mk(); var pl=(Vintagestory.Server.ServerPlayer)U(typeof(Vintagestory.Server.ServerPlayer)); var wd=U(typeof(Vintagestory.Server.ServerWorldPlayerData)); S(wd,"Entityplayer",se); S(pl,"worlddata",wd); S(pl,"serverdata",new Vintagestory.Server.ServerPlayerData{RoleCode="none"}); S(pl,"server",srv);
+    var h=udp.GetType().GetMethod("HandlePlayerPosition");
+    string Send(){ var k=Vintagestory.Server.ServerPackets.getEntityPositionPacket(ce.Pos,ce,0); try{ Call(h,udp,new object[]{k,pl}); return null; }catch(TargetInvocationException x){ return x.InnerException.GetType().Name+" "+x.InnerException.StackTrace.Split((char)10)[0]; } }
+    bool Same()=>Math.Abs(se.Pos.X-ce.Pos.X)<0.01;
+    foreach(var step in new[]{0.3,-0.3,4.0,-4.0}){ ce.Pos.SetPos(512,120,512); se.Pos.SetPos(512,120,512); int jumps=0,bad=0; string err=null; int n=(int)(1100/Math.Abs(step));
+      for(int i=0;i<n;i++){ ce.Pos.X+=step; Step o=Globe.JumpOffset(ce.Pos.X); if(!o.IsNone){ ce.Pos.X+=o.X; jumps++; } if(i%7==3) continue; err=Send()??err; if(!Same()) bad++; }
+      A(jumps==2&&bad==0&&err==null,"server follows 2 laps at step "+step+": crossings="+jumps+" refused="+bad+" err="+err); }
+    ce.Pos.X=300; se.Pos.X=600; Send(); A(se.Pos.X==600,"cheat jump inside the world still refused");
+    ce.Pos.X=812-512; se.Pos.X=812; Send(); A(Math.Abs(se.Pos.X-300)<0.01,"late crossing 40 blocks past the seam accepted");
+    var hm=new HarmonyLib.Harmony("off"); var orig=typeof(Vintagestory.Server.Systems.EntityPosExtensions).GetMethod("SetFromPacket"); new HarmonyLib.Harmony("vsglobe").Unpatch(orig,HarmonyLib.HarmonyPatchType.Prefix,"vsglobe");
+    ce.Pos.X=260; se.Pos.X=772; Send(); P((se.Pos.X==772?"PASS ":"FAIL ")+"without the fix the server refuses (the stuck bug, reproduced)");
+  }
+  static int around=-1; static void SawAround(Entity[] __result){ around=__result.Length; }
+  void Others(){
+    var srv=(Vintagestory.Server.ServerMain)api.World; System.Func<Type,object> U=System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject; BindingFlags bf=BindingFlags.NonPublic|BindingFlags.Public|BindingFlags.Instance; var ba=api.World.BlockAccessor;
+    var et=ent.Properties; var hen=api.World.ClassRegistry.CreateEntity(api.World.GetEntityType(et.Code)); double gy=ba.GetRainMapHeightAt(755,515)+1; hen.Pos.SetPos(755.5,gy,515.5); api.World.SpawnEntity(hen);
+    EntityPlayer Mk(double x){ var e=new EntityPlayer(); var pp=new EntityProperties{Server=new EntityServerProperties(new JsonObject[0],new Dictionary<string,JsonObject>()),Client=null,Code=new AssetLocation("player")}; typeof(Entity).GetProperty("Properties").GetSetMethod(true).Invoke(e,new object[]{pp}); e.World=srv; e.Api=api; e.Pos.SetPos(x,gy,515.5); return e; }
+    // the creature on the far side is 19 blocks from this player, going over the seam
+    var ep=Mk(262.5); var cl=(Vintagestory.Server.ConnectedClient)U(typeof(Vintagestory.Server.ConnectedClient)); cl.ChunkSent=new(); cl.TrackedEntities=new(); cl.entitiesNowInRange=new(); cl.entitiesNowOutOfRange=new(); cl.EntitySpawnsToSend=new(); cl.threadedTrackedEntities=Enumerable.Range(0,8).Select(_=>new List<Entity>()).ToArray();
+    var wd=U(typeof(Vintagestory.Server.ServerWorldPlayerData)); S(wd,"Entityplayer",ep); S(cl,"worlddata",wd); foreach(var f in typeof(Vintagestory.Server.ConnectedClient).GetFields(bf)) if(f.FieldType==typeof(EnumClientState)) f.SetValue(cl,EnumClientState.Playing);
+    var pl=(Vintagestory.Server.ServerPlayer)U(typeof(Vintagestory.Server.ServerPlayer)); S(pl,"worlddata",wd); cl.Player=pl;
+    cl.ChunkSent.Add(hen.InChunkIndex3d); var pm=srv.ServerUdpNetwork.physicsManager; pm.UpdateTrackedEntitiesStates(cl);
+    A(cl.TrackedEntities.Contains(hen.EntityId)&&hen.State==EnumEntityState.Active&&Math.Abs(hen.NearestPlayerDistance-19)<1,"creature across the seam is shown and awake, distance "+hen.NearestPlayerDistance);
+    // which copy
+    var L=new List<EntityPos>{ep.Pos}; EntityPos At(double x)=>new EntityPos(x,gy,515.5); Step B(double x)=>SeamEntities.BetterCopy(At(x),L);
+    var two=new List<EntityPos>{Mk(262).Pos,Mk(758).Pos};
+    A(B(755)==-512&&B(243)==0&&B(300)==0&&B(500)==0&&B(100)==512&&SeamEntities.BetterCopy(At(757),two)==0&&SeamEntities.BetterCopy(At(255),two)==0&&SeamEntities.BetterCopy(At(771),two)==-512,"right copy chosen, also with two players");
+    // remembered places come along
+    var ai=hen.GetBehavior<Vintagestory.GameContent.EntityBehaviorTaskAI>(); var w=ai.TaskManager.AllTasks.OfType<Vintagestory.GameContent.AiTaskWander>().FirstOrDefault(); if(w!=null){ w.MainTarget=new Vec3d(750,gy,520); w.SpawnPosition=new Vec3d(740,gy,500);} hen.Attributes.SetDouble("spawnX",740); S(ai.PathTraverser,"waypoints",new List<Vec3d>{new Vec3d(754,gy,516),new Vec3d(753,gy,517)}); S(ai.PathTraverser,"target",new Vec3d(753,gy,517)); var mot=hen.Pos.Motion.Clone();
+    int key=99999; srv.Clients[key]=cl; try{ SeamEntities.Sort(srv,MirrorSystem.Instance); } finally { srv.Clients.TryRemove(key,out _); }
+    var wp=(List<Vec3d>)F(ai.PathTraverser,"waypoints"); var ch=srv.WorldMap.GetServerChunk(hen.InChunkIndex3d);
+    A(hen.Pos.X==243.5&&ch.Entities.Contains(hen)&&hen.InChunkIndex3d==srv.WorldMap.ChunkIndex3D(hen.Pos)&&wp[0].X==242&&wp[1].X==241&&((Vec3d)F(ai.PathTraverser,"target")).X==241&&hen.Attributes.GetDouble("spawnX")==228&&(w==null||(w.MainTarget.X==238&&w.SpawnPosition.X==228))&&mot.Equals(hen.Pos.Motion),"creature moves to the player's side with its plans: "+hen.Pos.X+", wander task "+(w!=null));
+    A(srv.GetEntitiesAround(ep.Pos.XYZ,25,25,q=>q==hen).Length==1,"creature can be found next to the player");
+    SeamEntities.Sort(srv,MirrorSystem.Instance); A(hen.Pos.X==755.5&&hen.Attributes.GetDouble("spawnX")==740,"goes back to the real land when nobody is near: "+hen.Pos.X);
+    // hitting something in the other copy (say, another player's side)
+    hen.Pos.SetPos(765.5,gy,515.5); ep.Pos.SetPos(254.5,gy,515.5); srv.UpdateEntityChunk(hen,srv.WorldMap.ChunkIndex3D(hen.Pos));
+    var hh=new HarmonyLib.Harmony("globetest"); var ga=HarmonyLib.AccessTools.Method(typeof(Vintagestory.Common.GameMain),"GetEntitiesAround"); hh.Patch(ga,postfix:new HarmonyLib.HarmonyMethod(typeof(T).GetMethod("SawAround",BindingFlags.NonPublic|BindingFlags.Static)));
+    var es=((Array)F(srv,"Systems")).Cast<object>().First(q=>q?.GetType().Name=="ServerSystemEntitySimulation"); var hi=es.GetType().GetMethod("HandleEntityInteraction",bf); foreach(var f in wd.GetType().GetFields(bf)) { if(f.Name.Contains("PickingRange")) f.SetValue(wd,4.5f); if(f.Name=="connected") f.SetValue(wd,true); } var pk=new Packet_Client(); pk.EntityInteraction=new Packet_EntityInteraction{EntityId=hen.EntityId,MouseButton=1}; string er=""; try{ hi.Invoke(es,new object[]{pk,cl}); }catch(TargetInvocationException x){ er=x.InnerException.StackTrace.Split((char)10)[0].Trim(); }
+    A(around==1&&ep.Pos.X==254.5,"can use something across the seam, found "+around+", player back at "+ep.Pos.X+" ("+er+")"); hh.Unpatch(ga,HarmonyLib.HarmonyPatchType.Postfix,"globetest");
+    // client: positions from the server are shown on this player's side, and everything follows when this player crosses
+    var game=(Vintagestory.Client.NoObf.ClientMain)U(typeof(Vintagestory.Client.NoObf.ClientMain)); var cp=(Vintagestory.Client.NoObf.ClientPlayer)U(typeof(Vintagestory.Client.NoObf.ClientPlayer)); var cwd=U(typeof(Vintagestory.Client.NoObf.ClientWorldPlayerData)); var me=Mk(255); me.EntityId=5; S(cwd,"entityplayer",me); S(cp,"worlddata",cwd); S(game,"player",cp);
+    game.LoadedEntities=new(); var cmap=(Vintagestory.Client.NoObf.ClientWorldMap)U(typeof(Vintagestory.Client.NoObf.ClientWorldMap)); S(cmap,"chunks",Activator.CreateInstance(cmap.GetType().GetField("chunks",bf).FieldType)); S(cmap,"chunksLock",new object()); cmap.index3dMulX=32; cmap.index3dMulZ=32; game.WorldMap=cmap;
+    var capi=DispatchProxy.Create<Vintagestory.API.Client.ICoreClientAPI,Px>(); ((Px)(object)capi).World=game; SeamEntities.StartClient(capi);
+    var o=Mk(700); o.EntityId=7; o.World=srv; var ip=(EntityBehaviorInterpolatePosition)U(typeof(EntityBehaviorInterpolatePosition)); ip.entity=o; ip.positionQueue=new(); S(ip,"agent",null); ip.PushQueue(new PositionSnapshot(new Vec3d(243,gy,515),0.06f,false)); ip.pN=new PositionSnapshot(new Vec3d(243,gy,515),0.06f,false); ip.pL=ip.pN; o.Properties.Server.Behaviors.Add(ip); game.LoadedEntities[7]=o; game.LoadedEntities[5]=me;
+    var np=(Vintagestory.Client.NoObf.SystemNetworkProcess)U(typeof(Vintagestory.Client.NoObf.SystemNetworkProcess)); S(np,"game",game);
+    void Got(double x,int tick){ var q=Mk(x); q.EntityId=7; np.HandleSinglePacket(Vintagestory.Server.ServerPackets.getEntityPositionPacket(q.Pos,q,tick)); }
+    Got(755,1); double x1=o.Pos.X; Got(756,2); double x2=o.Pos.X; var last=ip.positionQueue.Last();
+    A(x1==243&&x2==244&&last.x==244&&!last.isTeleport,"client shows them on this side: "+x1+", "+x2);
+    me.Pos.X+=512; SeamEntities.SortOnClient(); A(o.Pos.X==756&&ip.pN.x==755&&ip.pL.x==755&&ip.positionQueue.All(q=>q.x>=755&&q.x<=756)&&me.Pos.X==767,"they stay next to you when you cross: "+o.Pos.X);
+    Got(245,3); A(o.Pos.X==757&&ip.positionQueue.Last().x==757&&!ip.positionQueue.Last().isTeleport,"someone else crossing is a normal step: "+o.Pos.X);
+    // full data packets
+    var ms=new System.IO.MemoryStream(); hen.ToBytes(new System.IO.BinaryWriter(ms),true); var c2=api.World.ClassRegistry.CreateEntity(et); c2.Api=capi; ms.Position=0; hen.Pos.X=5; me.Pos.X=255; c2.FromBytes(new System.IO.BinaryReader(ms),true); A(c2.Pos.X==253.5,"new creatures appear on this side: "+c2.Pos.X);
+    // riding a boat over the seam
+    var bt=api.World.EntityTypes.First(q=>q.Class=="EntityBoat"&&!q.Code.Path.Contains("construct")); var boat=api.World.ClassRegistry.CreateEntity(bt); boat.Pos.SetPos(771,gy+2,520); api.World.SpawnEntity(boat); var im=boat.GetInterface<IMountable>(); P("boat class "+boat.GetType().Name+" mountable "+(im!=null)+" seats "+im?.Seats?.Length); ep.Pos.SetPos(771,gy+2,520); var seat=im.Seats[0]; try{ seat.DidMount(ep); }catch(Exception x){ P("mount: "+x.Message); } typeof(EntityAgent).GetProperty("MountedOn").GetSetMethod(true)?.Invoke(ep,new object[]{seat}); boat.GetBehavior<Vintagestory.GameContent.EntityBehaviorSeatable>().Controller=ep; A(im.IsMountedBy(ep),"on the boat "+bt.Code);
+    var hmp=typeof(Vintagestory.Server.Systems.ServerUdpNetwork).GetMethod("HandleMountPosition"); string bad="",log=""; double bx=771; for(int i=0;i<40;i++){ bx+=0.5; if(bx>=772) { if(bx>=776) bx-=512; } var tmp=new EntityPos(bx,gy+2,520); var k=Vintagestory.Server.ServerPackets.getEntityPositionPacket(tmp,boat,i+1); k.PositionVersion=boat.WatchedAttributes.GetInt("positionVersionNumber"); try{ hmp.Invoke(srv.ServerUdpNetwork,new object[]{k,pl,null}); }catch(TargetInvocationException x){ bad=x.InnerException.ToString(); break; } if(Math.Abs(boat.Pos.X-bx)>0.01) { bad="at "+bx+" boat "+boat.Pos.X; break; } if(i%5==0) log+=boat.Pos.X.ToString("0.0 "); }
+    A(bad==""&&boat.InChunkIndex3d==srv.WorldMap.ChunkIndex3D(boat.Pos),"boat crosses the seam: "+log+bad); boat.Die(EnumDespawnReason.Removed);
+    SeamEntities.StartClient(null); hen.Die(EnumDespawnReason.Removed);
+  }
+  public static string LightDiff(ICoreServerAPI api){ var sv=(Vintagestory.Server.ServerMain)api.World; var d=new SortedDictionary<string,int>(); string ex=""; int hy=sv.WorldMap.ChunkMapSizeY; int cw=Globe.Width/32,cl=sv.WorldMap.MapSizeZ/32; int nc=0;
+    for(int cx=0;cx<cw;cx++) for(int cz=0;cz<cl;cz++){ if(!Globe.IsCopyChunk(cx,cz)) continue; var st=Globe.HomeStep(cx*32+16,cz*32+16); int n=0; int f=st.Back.Turns;
+      for(int cy=0;cy<hy;cy++){ var a=sv.WorldMap.GetServerChunk(st.ChunkX(cx,cz),cy,st.ChunkZ(cx,cz)); var b=sv.WorldMap.GetServerChunk(cx,cy,cz); if(a==null||b==null) continue; a.Unpack_ReadOnly(); b.Unpack_ReadOnly(); var la=((Vintagestory.Common.ChunkData)a.Data).lightLayer; var lb=((Vintagestory.Common.ChunkData)b.Data).lightLayer; if(la==null&&lb==null) continue; for(int i=0;i<32768;i++){ int p=la?.Get(i)??0,q=lb?.Get(MirrorSystem.Turned(i,f))??0; if(p!=q){ n++; if(ex.Length<300&&n%500==1) ex+=$"y{cy*32+(i>>10)} {p}/{q} "; } } }
+      if(n>0){ nc++; d[$"{cx},{cz}<-{st.ChunkX(cx,cz)},{st.ChunkZ(cx,cz)}"]=n; } }
+    int U(uint v)=>(int)(v&31); int dh=0,dc=0,th=0; string where=""; var ba=api.World.BlockAccessor; for(int x=0;x<Globe.Width;x+=2) for(int z=0;z<sv.WorldMap.MapSizeZ;z+=2){ var c=sv.WorldMap.GetServerChunk(x/32,0,z/32); if(c==null) continue; int y=ba.GetRainMapHeightAt(x,z)+1; if(y>=hy*32) continue; th++; int li=ba.GetLightLevel(new BlockPos(x,y,z,0),EnumLightLevelType.OnlySunLight); if(li<20){ if(Globe.IsCopy(x,z)) dc++; else dh++; if(where.Length<500&&th%7==0) where+=$"{x/32},{z/32}:y{y}={li} "; } }
+    { int[] bad=new int[2],lit=new int[2]; string bw=""; var bc=api.World.BlockAccessor; var tp=new BlockPos(0,0,0,0); foreach(var kv in d.Take(12)){ var h=kv.Key.Split("<-"); for(int k=0;k<2;k++){ var q=h[k].Split(',').Select(int.Parse).ToArray(); for(int x=1;x<31;x++) for(int z=1;z<31;z++) for(int y=60;y<130;y++){ tp.Set(q[0]*32+x,y,q[1]*32+z); int here=bc.GetLightLevel(tp,EnumLightLevelType.OnlySunLight); int ab=bc.GetBlock(tp).LightAbsorption; if(ab>=20) continue; lit[1-k]++; tp.Y++; int up=bc.GetLightLevel(tp,EnumLightLevelType.OnlySunLight); if(up-ab-1>here){ bad[1-k]++; if(bw.Length<300) bw+=(k==0?"copy ":"home ")+tp+" "+here+" under "+up+" "+bc.GetBlock(tp).Code+"; "; } } } } ex="wrong light: home "+bad[0]+"/"+lit[0]+" copy "+bad[1]+"/"+lit[1]+" "+bw+" | "+ex; }
+    ex="dark surface: home "+dh+" copy "+dc+" of "+th+" "+where+" | "+ex;
+    return nc+" columns: "+string.Join(" ",d.Take(40).Select(q=>q.Key+"="+q.Value))+" e.g. "+ex; }
+  void SameMaps(){ P("seed "+api.World.Seed); var ba=api.World.BlockAccessor; int rs=512,E=Globe.East,We=Globe.West; string bad="";
+    foreach(var nm in new[]{"LandformMap","UpheavelMap","OceanMap","ClimateMap","ForestMap","GeologicProvinceMap"}){ int n=0,d=0; var dz=new SortedSet<int>(); var dx=new SortedSet<int>();
+      for(int rz=cz0*32/rs;rz<=cz1*32/rs;rz++) for(int ra=E/rs-1;ra<=E/rs;ra++) for(int rb=We/rs-1;rb<=We/rs;rb++){ if(ra<0||rb<0) continue; var A1=ba.GetMapRegion(ra,rz); var B1=ba.GetMapRegion(rb,rz); if(A1==null||B1==null) continue; var a=(Vintagestory.API.Datastructures.IntDataMap2D)typeof(IMapRegion).GetProperty(nm).GetValue(A1); var b=(Vintagestory.API.Datastructures.IntDataMap2D)typeof(IMapRegion).GetProperty(nm).GetValue(B1); if(a.InnerSize<=0) continue; int sc=rs/a.InnerSize;
+        for(int i=0;i<a.Size;i++) for(int j=0;j<a.Size;j++){ int wx=ra*a.InnerSize+i-a.TopLeftPadding-Globe.Period/sc; int k=wx-rb*b.InnerSize+b.TopLeftPadding; if(k<0||k>=b.Size) continue; n++; if(a.GetInt(i,j)!=b.GetInt(k,j)){ d++; int zz=rz*rs+(j-a.TopLeftPadding)*sc; if(zz>=Globe.North&&zz<Globe.South){ dz.Add(zz); dx.Add(wx*sc-We); } } } }
+      bad+=nm+" "+d+"/"+n+(dz.Count>0?$" in the band z {dz.Min}..{dz.Max} x from seam {dx.Min}..{dx.Max}":"")+"; "; }
+    P("maps on both sides: "+bad); }
+  void Climates(){ var c=api.World.Calendar; var ba=api.World.BlockAccessor; string r=""; int L=Globe.Length; if(!Globe.HasClimate){ P("no globe climate"); return; }
+    double prev=0; bool okl=true; for(int z=0;z<L;z+=L/16){ double a=c.OnGetLatitude(z), b=Globe.Latitude(Globe.Width/2,z); if(Math.Abs(a-b)>0.001) okl=false; r+=z+":"+a.ToString("0.00")+c.OnGetHemisphere(500,z).ToString()[0]+" "; }
+    A(okl,"game's distance to the equator is ours: "+r);
+    if(Globe.Width<=65536){
+    var g=api.ModLoader.GetModSystem<Vintagestory.ServerMods.GenMaps>().climateGen; int n=L/32; var m=g.GenLayer(0,0,Globe.Width/32+1,n+1); int w=Globe.Width/32+1; string tr=""; var rains=new List<int>(); int diff=0; for(int z=0;z<=n;z+=Math.Max(1,n/16)){ if(Globe.Islands&&(z*32<Globe.North||z*32>=Globe.South)) continue; int lo=999,hi=-999; for(int x=0;x<w;x++){ int t=Vintagestory.API.Common.Climate.GetScaledAdjustedTemperature((m[z*w+x]>>16)&255,0); lo=Math.Min(lo,t); hi=Math.Max(hi,t); rains.Add((m[z*w+x]>>8)&255); int x2=x+Globe.Period/32; if(x2<w){ int q=m[z*w+x],q2=m[z*w+x2]; diff=Math.Max(diff,Math.Max(Math.Abs(((q>>16)&255)-((q2>>16)&255)),Math.Abs(((q>>8)&255)-((q2>>8)&255)))); } } tr+=z*32+":"+lo+".."+hi+" "; }
+    rains.Sort(); A(diff<=1,"climate map is the same one lap further, max diff "+diff); P("temperature by z: "+tr); P("rain "+rains[0]+" "+rains[rains.Count/4]+" "+rains[rains.Count/2]+" "+rains[rains.Count*3/4]+" "+rains[^1]);
+    }
+    var sp0=api.World.DefaultSpawnPosition; P("spawn "+sp0.XYZ+" "+GlobeClimate.Describe(W/2,sp0.Z)); foreach(double z in new[]{sp0.Z,Globe.North+40,(Globe.North+Globe.South)/2,Globe.South-40}){ string q=z+" "+GlobeClimate.Describe(W/2,z)+": "; foreach(double yr in new[]{0.05,0.3,0.55,0.8}){ var cc=ba.GetClimateAt(new BlockPos((int)sp0.X,Vintagestory.ServerMods.TerraGenConfig.seaLevel,(int)z,0),EnumGetClimateMode.ForSuppliedDateValues,(yr+2)*c.DaysPerYear+0.5); q+=cc==null?"not loaded ":cc.Temperature.ToString("0")+" "; } P("noon temperatures jan apr jul oct at z="+q); }
+  }
+  void SeamLand(){ Climates(); SameMaps(); var ba=api.World.BlockAccessor; if(Environment.GetEnvironmentVariable("DUMP")!=null) for(int gz=cz0*32+8;gz<(cz1+1)*32;gz+=16) P("dump z "+gz+": "+string.Join(" ",Enumerable.Range(0,28).Select(i=>Globe.East-224+8+i*16).Select(x=>(x-8==Globe.East?"| ":"")+(ba.GetChunkAtBlockPos(new BlockPos(x,1,gz,0))==null?"-":ba.GetTerrainMapheightAt(new BlockPos(x,0,gz,0))+"")))); int H(int x,int z)=>ba.GetTerrainMapheightAt(new BlockPos(x,0,z,0)); int E=Globe.East, near=0, step=0; var row="";
+    for(int z=cz0*32;z<(cz1+1)*32;z++){ step=Math.Max(step,Math.Abs(H(E-1,z)-H(E,z))); for(int q=1;q<=12;q++) near=Math.Max(near,Math.Max(Math.Abs(H(E-1-q,z)-H(E-2-q,z)),Math.Abs(H(E+q,z)-H(E+1+q,z)))); }
+    for(int x=E-200;x<E+100;x+=12) row+=H(x,ZM)+" ";
+    int wz=Enumerable.Range(cz0*32,(cz1+1-cz0)*32).MaxBy(z=>Math.Abs(H(E-1,z)-H(E,z))); foreach(int q in new[]{-1,0,1}) P("around the worst step z "+(wz+q)+": "+string.Join(" ",Enumerable.Range(E-10,20).Select(x=>(x==E?"| ":"")+H(x,wz+q)+(ba.GetBlock(new BlockPos(x,H(x,wz+q),wz+q,0)).Code.Path is var pp?":"+pp[..Math.Min(9,pp.Length)]:"")))); A(step<=near+2,"seam step "+step+" (biggest nearby "+near+"), heights to the seam: "+row); }
+  void Weather(){ int PD=Globe.Period,EA=Globe.East,WE=Globe.West,NR=PD/512;
+    var ws=api.ModLoader.GetModSystem<Vintagestory.GameContent.WeatherSystemServer>(); System.Func<Type,object> U=System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject;
+    var ty=ws.GetType(); BindingFlags bf=BindingFlags.NonPublic|BindingFlags.Public|BindingFlags.Instance;
+    double now=api.World.Calendar.TotalDays; var ic=System.Globalization.CultureInfo.InvariantCulture;
+    // rain
+    double twin=0,seam=0,inner=0,lo=9,hi=-9,raw=0; var pn=typeof(GlobeWeather).GetField("plainNoise",BindingFlags.NonPublic|BindingFlags.Static); var cc=new ClimateCondition{Rainfall=0.7f};
+    for(int k=0;k<4000;k++){ double t=now+k*0.37, z=(k*137)%1024, x=(k*31)%(2*WE); twin=Math.Max(twin,Math.Abs(ws.GetRainCloudness(cc,x,z,t)-ws.GetRainCloudness(cc,x+PD,z,t))); double a=ws.GetRainCloudness(cc,EA-0.01,z,t),b=ws.GetRainCloudness(cc,WE+0.01,z,t); seam=Math.Max(seam,Math.Abs(a-b)); inner=Math.Max(inner,Math.Abs(ws.GetRainCloudness(cc,500,z,t)-ws.GetRainCloudness(cc,501,z,t))); lo=Math.Min(lo,a); hi=Math.Max(hi,a);
+      pn.SetValue(null,true); raw=Math.Max(raw,Math.Abs(ws.GetRainCloudness(cc,EA,z,t)-ws.GetRainCloudness(cc,WE,z,t))); pn.SetValue(null,false); }
+    A(twin<1e-5&&seam<0.01,$"rain same on both sides: twin diff {twin:0.######}, step at seam {seam:0.####} (1 block elsewhere {inner:0.####}, old step {raw:0.##}); range {lo:0.##}..{hi:0.##}");
+    // shared sims
+    var ids=ws.weatherSimByMapRegion; int same=0,diff=0; foreach(var kv in ids.ToArray()){ var q=ws.MapRegionPosFromIndex2D(kv.Key); if(q.X==0&&ids.TryGetValue(ws.MapRegionIndex2D(NR,q.Z),out var o)){ if(ReferenceEquals(o,kv.Value)) same++; else diff++; } } A(same>0&&diff==0,$"weather regions shared: {same} pairs, {diff} different, {ids.Count} regions");
+    var sims=ids.Values.Distinct().ToArray(); P("weather now: "+string.Join(" ; ",ids.OrderBy(q=>q.Key).Select(q=>{var p=ws.MapRegionPosFromIndex2D(q.Key);return p.X+"/"+p.Z+"="+q.Value.NewWePattern.config.Code+","+q.Value.CurWindPattern.config.Code+","+q.Value.CurWeatherEvent.config.Code+",until "+q.Value.NewWePattern.State.ActiveUntilTotalHours.ToString("0.000",ic);})));
+    // one tick each
+    var s0=sims[0]; var keep=(s0.Transitioning,s0.TransitionDelay,s0.Weight); s0.Transitioning=true; s0.TransitionDelay=1000; s0.Weight=0; ty.GetMethod("OnServerGameTick",bf).Invoke(ws,new object[]{0.2f}); double per=s0.Weight/(0.2/1000*api.World.Calendar.SpeedOfTime/60); A(Math.Abs(per-1)<0.01,$"shared weather runs {per:0.##} times per tick"); (s0.Transitioning,s0.TransitionDelay,s0.Weight)=keep;
+    // reading at a place
+    var r1=ws.getWeatherDataReaderPreLoad(); double wmax=0,cmax=0,cin=0,omax=0,dummy=0;
+    foreach(var sm in sims){ foreach(var w in sm.WeatherPatterns) w.RegenCloudTileCache(new Vec3i(3,0,5)); }
+    double Read(double x,double z,out double wind,out double over){ var v=new Vec3d(x,120,z); r1.LoadAdjacentSimsAndLerpValues(v,1f); foreach(var q in r1.AdjacentSims) if(q.IsDummy) dummy++; r1.UpdateAdjacentAndBlendWeatherData(); wind=r1.GetWindSpeed(120.0); over=r1.lerpRainCloudOverlay; return r1.BlendedWeatherData.Ambient.FogDensity.Value; }
+    for(int z=ZM-12;z<ZM+48;z+=7){ var f1=Read(EA-0.001,z,out var w1,out var o1); var f2=Read(WE+0.001,z,out var w2,out var o2); var f3=Read(EA+0.001,z,out var w3,out var o3); wmax=Math.Max(wmax,Math.Max(Math.Abs(w1-w2),Math.Abs(w3-w2))+Math.Abs(f1-f2)); omax=Math.Max(omax,Math.Abs(o1-o2)+Math.Abs(o3-o2)); if(Environment.GetEnvironmentVariable("DUMP")!=null) P($"weather at {z}: over {o1:0.###} {o2:0.###} {o3:0.###}, wind {w1:0.####} {w2:0.####} {w3:0.####}, regions here {api.World.BlockAccessor.GetMapRegion((int)(EA-0.001)/512,z/512)!=null} {api.World.BlockAccessor.GetMapRegion((int)WE/512,z/512)!=null} {api.World.BlockAccessor.GetMapRegion((int)EA/512,z/512)!=null}"); }
+    A(wmax<1e-3&&omax<0.02,$"wind and fog step at seam {wmax:0.#####}, rain cloud step {omax:0.####}, sims missing {dummy}");
+    int si=0; foreach(var sm in sims){ var pat=sm.WeatherPatterns.Where(q=>F(q,"LocationalCloudThicknessGen")!=null).ToArray(); sm.NewWePattern=pat[si++%pat.Length]; sm.NewWePattern.OnBeginUse(); sm.CurWindPattern=sm.WindPatterns[si%sm.WindPatterns.Length]; sm.CurWindPattern.OnBeginUse(); sm.Weight=1; sm.Transitioning=false; } ws.OverridePrecipitation=-1f;
+    P("cloud patterns: "+string.Join(", ",sims.Select(q=>q.NewWePattern.config.Code+"/"+q.CurWindPattern.config.Code)));
+    string wl=""; wmax=0; double wp=double.NaN; for(double x=WE-600;x<EA+600;x+=8){ Read(x,ZM,out var w,out var _o); Read(x+PD,ZM,out var w2,out _o); wmax=Math.Max(wmax,Math.Abs(w-w2)); if(!double.IsNaN(wp)) cin=Math.Max(cin,Math.Abs(w-wp)); wp=w; if((int)(x-WE)%160==0) wl+=w.ToString("0.00 ",ic); } A(wmax<1e-4&&cin<0.1,$"wind goes round: lap diff {wmax:0.#####}, biggest step {cin:0.###}: {wl}"); cin=0;
+    double Cl(int tx,int tz){ var v=new Vec3d(tx*50,110,tz*50); r1.LoadAdjacentSims(v); r1.LoadLerp(v); return r1.GetBlendedCloudThicknessAt(tx,tz); }
+    string cs=""; for(int tx=-40;tx<60;tx++){ double d=Math.Abs(Cl(tx,10)-Cl(tx+1,10)); if(tx>=WE/50&&tx<EA/50-1) cin=Math.Max(cin,d); else cmax=Math.Max(cmax,d); if(tx%6==0) cs+=Cl(tx,10).ToString("0.00 ",ic);} A(cmax<cin*1.5+0.05,$"clouds far past the map: biggest tile step {cmax:0.###} (inside {cin:0.###}): {cs}");
+    // lightning, snow
+    Vec3d hit=null; Vintagestory.GameContent.LightningImpactDelegate cb=(ref Vec3d p,ref EnumHandling hd)=>{ hit=p; hd=EnumHandling.PreventDefault; }; ws.OverridePrecipitation=null; ws.OnLightningImpactBegin+=cb; ws.SpawnLightningFlash(new Vec3d(100,110,ZM)); ws.OnLightningImpactBegin-=cb; A(hit?.X==100+PD,"lightning lands on real land: "+hit?.X);
+    var sn=F(ws,"snowSimSnowAccu"); var gs=sn.GetType().GetMethod("GetSnowUpdate",bf); object Snow(int cx){ var mc=(IServerMapChunk)api.WorldManager.GetMapChunk(cx,ZM/32); var old=mc.GetModdata("lastSnowAccumUpdateTotalHours"); mc.RemoveModdata("lastSnowAccumUpdateTotalHours"); if(s0.SnowAccumSnapshots[0]==null) foreach(var q in sims) q.UpdateSnowAccumulation(1); return gs.Invoke(sn,new object[]{ids[ws.MapRegionIndex2D(cx/16,ZM/512)],mc,new Vec2i(cx,ZM/32),null}); }
+    A(Snow(WE/32+4)!=null&&Snow(EA/32+1)==null&&Snow(3)==null,"snow is worked out on real land only");
+    if(PD!=512) return;
+    // client parts
+    ClientParts(bf,ws);
+    // the whole weather of an ordinary world must be untouched when the globe is off
+    pn.SetValue(null,true); float v1=ws.GetRainCloudness(cc,100,100,now); pn.SetValue(null,false); int gw=Globe.Width,gs2=Globe.Strip; Globe.Disable(); float v2=ws.GetRainCloudness(cc,100,100,now); Globe.Configure(gw,gs2); A(v1==v2,"globe off: normal weather");
+  }
+  void ClientParts(BindingFlags bf,Vintagestory.GameContent.WeatherSystemServer ws){
+    System.Func<Type,object> U=System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject;
+    var game=(Vintagestory.Client.NoObf.ClientMain)U(typeof(Vintagestory.Client.NoObf.ClientMain)); var pl=(Vintagestory.Client.NoObf.ClientPlayer)U(typeof(Vintagestory.Client.NoObf.ClientPlayer)); var wd=U(typeof(Vintagestory.Client.NoObf.ClientWorldPlayerData)); var ep=new EntityPlayer(); ep.Pos.SetPos(772.5,120,512); S(wd,"entityplayer",ep); S(pl,"worlddata",wd); S(game,"player",pl);
+    var capi=DispatchProxy.Create<Vintagestory.API.Client.ICoreClientAPI,Px>(); ((Px)(object)capi).World=game; GlobeWeather.StartClient(capi);
+    // a rain drop in both kinds of particle pool
+    Vintagestory.Client.NoObf.ParticlePoolQuads Pool(bool th){ var q=(Vintagestory.Client.NoObf.ParticlePoolQuads)U(typeof(Vintagestory.Client.NoObf.ParticlePoolCubes)); S(q,"ParticlesPool",new FastParticlePool(4,()=>new Vintagestory.Client.NoObf.ParticleGeneric())); for(int i=0;i<2;i++) q.ParticlesPool.ReviveOne().Position.Set(780+i,120,512); if(th) S(q,"cameraPos",new[]{new Vec3d(772,1,1),new Vec3d(771,1,1)}); return q; }
+    var sp=(Vintagestory.Client.NoObf.SystemRenderParticles)U(typeof(Vintagestory.Client.NoObf.SystemRenderParticles)); var a=Pool(false); var b=Pool(true); S(sp,"mainthreadpools",new Vintagestory.Client.NoObf.IParticlePool[]{a}); S(sp,"offthreadpools",new Vintagestory.Client.NoObf.IParticlePool[]{b}); game.clientSystems=new Vintagestory.Client.NoObf.ClientSystem[]{sp,null};
+    double c0=GlobeWeather.CloudX(ep.Pos); GlobeWeather.Cross(game,-512,()=>ep.Pos.X-=512); double c1=GlobeWeather.CloudX(ep.Pos);
+    var cams=(Vec3d[])F(b,"cameraPos"); double sum=0; foreach(var q in new[]{a,b}) for(var e=q.ParticlesPool.FirstAlive;e!=null;e=e.Next) sum+=e.Position.X;
+    A(ep.Pos.X==260.5&&c0==772.5&&c1==772.5&&GlobeWeather.CloudX(new EntityPos(5,0,0))==5,"clouds don't notice the crossing: "+c0+" -> "+c1);
+    A(sum==2*(780+781-1024)&&cams[0].X==260&&cams[1].X==259,"rain drops come along: "+sum);
+    object[] ar={new Vec3d(700,1,512)}; typeof(GlobeWeather).GetMethod("StrikeNearestCopy",BindingFlags.NonPublic|BindingFlags.Static).Invoke(null,ar); A(((Vec3d)ar[0]).X==188,"lightning shown on the near side: "+((Vec3d)ar[0]).X);
+    // both cloud renderers really use it. A server has no graphics library, so borrow one for the test
+    System.Runtime.Loader.AssemblyLoadContext.Default.Resolving+=(c,n)=>{ var f="/home/user/vs/otk/"+n.Name+".dll"; return System.IO.File.Exists(f)?c.LoadFromAssemblyPath(f):null; };
+    Patches.Acquire(api.Logger,true);
+    foreach(var ct in new[]{typeof(Vintagestory.GameContent.CloudRenderer),HarmonyLib.AccessTools.TypeByName("FluffyClouds.CloudRendererMap")}) foreach(var m in new[]{"CloudTick","OnRenderFrame"}){ var orig=HarmonyLib.AccessTools.DeclaredMethod(ct,m); var il=HarmonyLib.PatchProcessor.GetCurrentInstructions(orig); int n=il.Count(q=>q.operand is MethodInfo mi&&mi.Name=="CloudX"), left=il.Count(q=>q.operand is MethodInfo mi&&mi.Name=="get_X"&&mi.DeclaringType==typeof(EntityPos)); A(n>0&&left==0,ct.Name+"."+m+" uses the smooth position "+n+" times"); }
+    GlobeWeather.StartClient(null);
+    CurveParts(bf);
+  }
+  // newer game versions have more, optional, arguments
+  static object Call(MethodInfo m,object on,object[] a)=>m.Invoke(on,m.GetParameters().Select((q,i)=>i<a.Length?a[i]:q.DefaultValue).ToArray());
+  static string Inc(string code){ return System.Text.RegularExpressions.Regex.Replace(code,@"^#include\s+(.*)",q=>Inc(System.IO.File.ReadAllText("assets/game/shaderincludes/"+q.Groups[1].Value.Trim())),System.Text.RegularExpressions.RegexOptions.Multiline); }
+  void CurveParts(BindingFlags bf){
+    var outd="/home/user/vs/glsl"; System.IO.Directory.CreateDirectory(outd); int n=0; var bent=new List<string>();
+    foreach(var f in System.IO.Directory.GetFiles("assets/game/shaders","*.vsh").OrderBy(q=>q)){ var name=System.IO.Path.GetFileNameWithoutExtension(f); var c=Inc(System.IO.File.ReadAllText(f)); var b=Curve.AddBendTo(c,name); System.IO.File.WriteAllText(outd+"/"+name+".old.vert",c); System.IO.File.WriteAllText(outd+"/"+name+".new.vert",b); if(b!=c){ bent.Add(name); if(System.Text.RegularExpressions.Regex.Matches(b,"bendGlobe\\(").Count<2) n++; } }
+    { var c=Inc(System.IO.File.ReadAllText("assets/game/shaders/cloudvolumetric.fsh")); var b=Clouds.AddGlobe(c); System.IO.File.WriteAllText(outd+"/cv.old.frag",c); System.IO.File.WriteAllText(outd+"/cv.new.frag",b); A(b!=c&&System.IO.File.ReadAllText(outd+"/clouds.new.vert").Contains("windOffset, 1.0)).y"),"clouds bend too"); }
+    { var low=new List<string>(); foreach(var f in System.IO.Directory.GetFiles("assets/game/shaders","*.fsh").OrderBy(q=>q)){ var c=Inc(System.IO.File.ReadAllText(f)); var b=Curve.LowerSky(c); if(b!=c&&b.Split("globeDip > 0.0").Length==3) low.Add(System.IO.Path.GetFileNameWithoutExtension(f)); } A(new[]{"sky","celestialobject","chunkopaque"}.All(low.Contains),"the light band of the sky goes down with the horizon: "+string.Join(" ",low));
+      double k=Curve.Strength(700,8192,256,4096),d0=Curve.DipFor(700,k,4096),d1=Curve.DipFor(2,Curve.Strength(2,8192,256,4096),4096); double away=Math.Sqrt(700/k),y=-(700+k*away*away),real=-y/Math.Sqrt(y*y+away*away); A(Math.Abs(d0-real)<.001&&d1<.05&&Curve.DipFor(-5,k,4096)==0,$"dip {d1:0.000} on the ground, {d0:0.00} from 700 up");
+      bool same=true; for(int e=-20;e<=20;e++) for(int t=-20;t<=20;t++){ int q=FarMesher.Slope(e,t)|FarMesher.WaterFlag|0x1fff|7<<16|31<<19; int gx=((q>>24)&31)-16,gz=(((q>>29)&7)|((q>>10)&24))-16; if(gx!=Math.Clamp(e,-15,15)||gz!=Math.Clamp(t,-15,15)||(q&0x1fff)!=0x1fff) same=false; } A(same,"slopes fit in the points of far land");
+      System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(Clouds).TypeHandle); A(!(bool)typeof(Clouds).GetMethod("ForShadows",BindingFlags.NonPublic|BindingFlags.Static).Invoke(null,new object[4]),"no shadows without clouds"); }
+    var must="chunkliquid chunkliquiddepth chunkopaque clouds chunkshadowmap chunktopsoil chunktransparent decals entityanimated instanced particlescube particlesquad standard wireframe".Split(' ');
+    A(n==0&&must.All(bent.Contains)&&!bent.Contains("gui")&&!bent.Contains("helditem"),"shaders bent: "+string.Join(" ",bent));
+    double s0=Curve.Strength(0,512,256), s1=Curve.Strength(60,512,256), s2=Curve.Strength(200,512,256);
+    A(s0<s1&&s1<s2&&Curve.Drop(7,s2)==0,"drop at 128/256 blocks: ground "+Curve.Drop(128,s0).ToString("0.0")+"/"+Curve.Drop(256,s0).ToString("0.0")+", 60 up "+Curve.Drop(128,s1).ToString("0.0")+"/"+Curve.Drop(256,s1).ToString("0.0")+", 200 up "+Curve.Drop(128,s2).ToString("0.0")+"/"+Curve.Drop(256,s2).ToString("0.0"));
+    // looking for land that is only on screen because it is bent down: it must not be skipped
+    var cur=typeof(Curve).GetField("current",BindingFlags.NonPublic|BindingFlags.Static); var pr=Mat4d.Create(); Mat4d.Perspective(pr,1.2,1.7,0.1,3000); int hidden=0,saved=0,wrong=0; var r=new Random(5);
+    for(int v=0;v<400;v++){ double yaw=r.NextDouble()*6.283,pit=r.NextDouble()*2.6-1.3; var vw=Mat4d.Create(); Mat4d.RotateX(vw,vw,pit); Mat4d.RotateY(vw,vw,yaw); var pos=new BlockPos(500,300,500,0);
+      Vintagestory.API.Client.FrustumCulling Cull(double s){ cur.SetValue(null,(float)s); var fc=new Vintagestory.API.Client.FrustumCulling(); fc.UpdateViewDistance(256); fc.CalcFrustumEquations(pos,pr,vw); return fc; }
+      var flat=Cull(0); var cv=Cull(s2); for(int k=0;k<60;k++){ double a=r.NextDouble()*6.283,d=30+r.NextDouble()*200; var p=new Vec3d(Math.Cos(a)*d,r.NextDouble()*200-190,Math.Sin(a)*d); double y=p.Y-Curve.Drop(d,s2);
+        var q=Mat4d.MulWithVec4(pr,Mat4d.MulWithVec4(vw,new double[]{p.X,y,p.Z,1})); bool seen=q[3]>0&&Math.Abs(q[0])<q[3]&&Math.Abs(q[1])<q[3]; var sp=new Sphere((float)p.X,(float)p.Y,(float)p.Z,1,1,1); bool f=flat.InFrustum(sp),g=cv.InFrustum(sp); if(seen&&!f) hidden++; if(seen&&!f&&g) saved++; if(seen&&!g) wrong++; } }
+    cur.SetValue(null,0f); A(wrong==0&&hidden>0,"bent land is never skipped: "+hidden+" would be hidden, "+saved+" saved, "+wrong+" missed");
+  }
+  public class Px:DispatchProxy{ public object World; protected override object Invoke(MethodInfo m,object[] a)=>m.Name=="get_World"?World:null; }
+  Entity ent;
+}

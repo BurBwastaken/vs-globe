@@ -1,0 +1,18 @@
+using System; using System.Collections.Generic; using System.Linq; using System.Reflection; using Vintagestory.API.Common; using Vintagestory.API.Common.Entities; using Vintagestory.API.MathTools; using Vintagestory.GameContent; using VSGlobe;
+// A rope between a post and a creature that crosses a border, for every kind of border. The rope must hold, stay with the creature and pull it the right way.
+public partial class T { void RopeTest(){ int good=0,bad=0;
+  var cm=api.ModLoader.GetModSystem<ClothManager>(); var et=api.World.EntityTypes.First(q=>q.Code.Path.StartsWith("chicken")); var post=api.World.Blocks.First(q=>q?.Code!=null&&q.HasBehavior<BlockBehaviorRopeTieable>()); P("rope post "+post.Code);
+  var places=new List<(double x,double z,string n)>{(Globe.East-1.5,(Globe.North+Globe.South)/2+3.5,"east end")}; if(Globe.Islands){ double m=Globe.LidWest+Globe.Lid/2.0; foreach(var no in new[]{true,false}){ double t=Globe.LidNorth(no); string w=no?"north":"south"; places.Add((Globe.LidWest+1.5,t+Globe.Lid/2.0+3.5,w+" island west")); places.Add((Globe.LidWest+Globe.Lid-1.5,t+Globe.Lid/2.0+3.5,w+" island east")); places.Add((m+3.5,t+1.5,w+" island top")); places.Add((m+3.5,t+Globe.Lid-1.5,w+" island bottom")); } }
+  foreach(var (x,z,n) in places){ try{
+    var steps=Globe.CopiesOf(x,z).ToList(); if(steps.Count==0){ P("FAIL rope "+n+": no copies at "+x+" "+z); continue; }
+    foreach(var st in steps){ var e=(EntityAgent)api.World.ClassRegistry.CreateEntity(et); e.EntityId=99999; e.Pos.SetPos(x,200,z); e.Initialize(et.Clone(),api,0); double y=200; e.Pos.SetPos(x,y,z);
+      var b=new BlockPos((int)x-4,(int)y,(int)z,0); var rope=ClothSystem.CreateRope(api,cm,new Vec3d(x,y,z),b.ToVec3d().Add(0.5,0.5,0.5),null); rope.FirstPoint.PinTo(e,new Vec3f(0,0.5f,0)); rope.LastPoint.PinTo(b,new Vec3f(0.5f,0.5f,0.5f)); rope.FirstPoint.NoAttachTransform=true;
+      typeof(ClothPoint).GetField("accum1s",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(rope.LastPoint,-1000f);
+      void Run(int k){ for(int i=0;i<k;i++) rope.updateFixedStep(1/60f); } Run(60); double before=rope.MaxExtension;
+      st.Apply(e.Pos); double worst=0; for(int i=0;i<60;i++){ Run(1); worst=Math.Max(worst,rope.MaxExtension); } double away=Math.Max(Math.Abs(rope.FirstPoint.Pos.X-e.Pos.X),Math.Abs(rope.FirstPoint.Pos.Z-e.Pos.Z));
+      // pull: go one block further away from the post, on the new side
+      var way=st.Direction(1,0); e.Pos.X+=way.X*1.2; e.Pos.Z+=way.Z*1.2; e.Pos.Motion.Set(0,0,0); e.OnGround=true; Run(20); double pull=e.Pos.Motion.X*way.X+e.Pos.Motion.Z*way.Z, side=Math.Abs(e.Pos.Motion.X*way.Z)+Math.Abs(e.Pos.Motion.Z*way.X);
+      bool home=Globe.HomeStep(rope.LastPoint.PinnedToBlockPos.X+.5,rope.LastPoint.PinnedToBlockPos.Z+.5).IsNone; bool ok=worst<before+0.1&&away<1&&pull<0&&side<Math.Abs(pull)*0.2&&home;
+      if(!ok) bad++; else good++; if(!ok) P("FAIL"+$" rope {n} turns {st.Turns}: stretch {before:0.00} > {worst:0.00}, end {away:0.00} from holder, pull {pull:0.0000} sideways {side:0.0000}, post on real land {home}"); }
+  }catch(Exception q){ P("FAIL rope "+n+" "+q); } }
+  P((bad==0?"PASS ":"FAIL ")+"ropes over every border: "+good+" good, "+bad+" bad"); } }

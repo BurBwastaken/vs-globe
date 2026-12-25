@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>vsglobe</AssemblyName>
+    <RootNamespace>VSGlobe</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <OutputPath>bin</OutputPath>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <!-- Folder that holds VintagestoryAPI.dll: set VINTAGE_STORY or pass -p:GameDir=... -->
+    <GameDir Condition="'$(GameDir)' == ''">$(VINTAGE_STORY)</GameDir>
+    <GraphicsDll Condition="'$(GraphicsDll)' == ''">$(GameDir)/Lib/OpenTK.Graphics.dll</GraphicsDll>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="VintagestoryAPI"><HintPath>$(GameDir)/VintagestoryAPI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="VintagestoryLib"><HintPath>$(GameDir)/VintagestoryLib.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="VSEssentials"><HintPath>$(GameDir)/Mods/VSEssentials.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="VSSurvivalMod"><HintPath>$(GameDir)/Mods/VSSurvivalMod.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(GameDir)/Lib/0Harmony.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="cairo-sharp"><HintPath>$(GameDir)/Lib/cairo-sharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="protobuf-net"><HintPath>$(GameDir)/Lib/protobuf-net.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(GameDir)/Lib/Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SkiaSharp"><HintPath>$(GameDir)/Lib/SkiaSharp.dll</HintPath><Private>false</Private></Reference>
+    <EmbeddedResource Include="planets/earth.png" LogicalName="vsglobe.planets.earth.png" />
+    <!-- Only the game for players has this one, not its server -->
+    <Reference Include="OpenTK.Graphics"><HintPath>$(GraphicsDll)</HintPath><Private>false</Private></Reference>
+    <Reference Include="Microsoft.Data.Sqlite"><HintPath>$(GameDir)/Lib/Microsoft.Data.Sqlite.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

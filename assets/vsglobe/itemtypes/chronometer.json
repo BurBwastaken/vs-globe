@@ -1,0 +1,95 @@
+{
+ "code": "chronometer",
+ "class": "VsglobeChronometer",
+ "shape": {
+  "base": "vsglobe:item/chronometer"
+ },
+ "maxstacksize": 1,
+ "materialDensity": 3000,
+ "attributes": {
+  "handbook": {
+   "exclude": true
+  },
+  "displaycaseable": true,
+  "shelvable": true
+ },
+ "behaviors": [
+  {
+   "name": "GroundStorable",
+   "properties": {
+    "layout": "Quadrants",
+    "placeRemoveSound": "game:sounds/player/build",
+    "selectionBox": {
+     "x1": 0,
+     "y1": 0,
+     "z1": 0,
+     "x2": 1,
+     "y2": 0.25,
+     "z2": 1
+    },
+    "collisionBox": {
+     "x1": 0,
+     "y1": 0,
+     "z1": 0,
+     "x2": 0,
+     "y2": 0,
+     "z2": 0
+    }
+   }
+  }
+ ],
+ "guiTransform": {
+  "translation": {
+   "x": 0,
+   "y": 0,
+   "z": 0
+  },
+  "rotation": {
+   "x": 150,
+   "y": 155,
+   "z": 0
+  },
+  "origin": {
+   "x": 0.5,
+   "y": 0.42,
+   "z": 0.4
+  },
+  "scale": 1.6
+ },
+ "tpHandTransform": {
+  "translation": {
+   "x": -1.69,
+   "y": -1,
+   "z": -1.1
+  },
+  "rotation": {
+   "x": 0,
+   "y": -45,
+   "z": -25
+  },
+  "origin": {
+   "x": 0.5,
+   "y": 0.5,
+   "z": 0.5
+  },
+  "scale": 0.4
+ },
+ "groundTransform": {
+  "translation": {
+   "x": 0,
+   "y": 0,
+   "z": 0
+  },
+  "rotation": {
+   "x": 0,
+   "y": 0,
+   "z": 0
+  },
+  "origin": {
+   "x": 0.5,
+   "y": 0,
+   "z": 0.5
+  },
+  "scale": 2
+ }
+}

@@ -1,0 +1,1 @@
+cd /home/user/vs/glt; [ -n "$SHX" ] || { (cd ../shmix; dotnet bin/Release/net10.0/shmix.dll /tmp/smo17 /home/user/vs/srv28/assets/game >/dev/null 2>&1); }; [ -n "$NB" ] || dotnet build -c Release 2>&1 | grep -E " error "|sort -u

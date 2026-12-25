@@ -1,0 +1,32 @@
+{
+ "ingredientPattern": "GQG,WPW",
+ "width": 3,
+ "height": 2,
+ "ingredients": {
+  "G": {
+   "type": "item",
+   "code": "game:gear-rusty",
+   "quantity": 2
+  },
+  "Q": {
+   "type": "item",
+   "code": "game:clearquartz",
+   "quantity": 1
+  },
+  "W": {
+   "type": "item",
+   "code": "game:plank-*",
+   "quantity": 2,
+   "name": "wood"
+  },
+  "P": {
+   "type": "item",
+   "code": "game:metalplate-brass",
+   "quantity": 1
+  }
+ },
+ "output": {
+  "type": "item",
+  "code": "vsglobe:chronometer"
+ }
+}

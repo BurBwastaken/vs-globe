@@ -1,0 +1,52 @@
+{
+ "ingredientPattern": "_C_,CRC,NWN",
+ "width": 3,
+ "height": 3,
+ "ingredients": {
+  "C": {
+   "type": "item",
+   "code": "game:clay-*",
+   "quantity": 2,
+   "name": "clay",
+   "allowedVariants": [
+    "blue",
+    "red",
+    "fire"
+   ]
+  },
+  "R": {
+   "type": "item",
+   "code": "game:paper-parchment",
+   "quantity": 1
+  },
+  "N": {
+   "type": "item",
+   "code": "game:metalnailsandstrips-*",
+   "quantity": 2,
+   "name": "nails",
+   "allowedVariants": [
+    "copper",
+    "brass",
+    "tinbronze",
+    "bismuthbronze",
+    "blackbronze",
+    "iron",
+    "steel",
+    "silver",
+    "gold",
+    "electrum",
+    "molybdochalkos"
+   ]
+  },
+  "W": {
+   "type": "item",
+   "code": "game:plank-*",
+   "quantity": 4,
+   "name": "wood"
+  }
+ },
+ "output": {
+  "type": "block",
+  "code": "vsglobe:planetglobe-north"
+ }
+}

@@ -1,0 +1,12 @@
+{
+  "type": "code",
+  "modid": "vsglobe",
+  "name": "VS Globe",
+  "version": "1.0.0",
+  "authors": ["BurB"],
+  "description": "A small world you can walk around: go far enough east and you come back from the west. Walk over the poles too.",
+  "side": "Universal",
+  "requiredOnClient": true,
+  "requiredOnServer": true,
+  "dependencies": { "game": "1.22.7", "survival": "1.22.7" }
+}

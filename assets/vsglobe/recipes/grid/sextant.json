@@ -1,0 +1,40 @@
+{
+ "ingredientPattern": "_Q_,N_N,_P_",
+ "width": 3,
+ "height": 3,
+ "ingredients": {
+  "Q": {
+   "type": "item",
+   "code": "game:clearquartz",
+   "quantity": 2
+  },
+  "N": {
+   "type": "item",
+   "code": "game:metalnailsandstrips-*",
+   "quantity": 2,
+   "name": "nails",
+   "allowedVariants": [
+    "copper",
+    "brass",
+    "tinbronze",
+    "bismuthbronze",
+    "blackbronze",
+    "iron",
+    "steel",
+    "silver",
+    "gold",
+    "electrum",
+    "molybdochalkos"
+   ]
+  },
+  "P": {
+   "type": "item",
+   "code": "game:metalplate-brass",
+   "quantity": 1
+  }
+ },
+ "output": {
+  "type": "item",
+  "code": "vsglobe:sextant"
+ }
+}

@@ -1,0 +1,9 @@
+using System; using System.Linq; using System.Collections.Generic; using Vintagestory.API.Common; using Vintagestory.API.MathTools; using Vintagestory.API.Server; using VSGlobe;
+public partial class T {
+  int Li(int x,int y,int z)=>api.World.BlockAccessor.GetLightLevel(new BlockPos(x,y,z,0),EnumLightLevelType.OnlySunLight);
+  int WrongIn(int cx,int cz,out string ex){ int n=0; ex=""; var ba=api.World.BlockAccessor; var p=new BlockPos(0,0,0,0); for(int x=0;x<32;x+=2) for(int z=0;z<32;z+=2) for(int y=60;y<140;y++){ p.Set(cx*32+x,y,cz*32+z); if(ba.GetBlock(p).Id!=0) continue; if(Li(p.X,y+1,p.Z)-1>Li(p.X,y,p.Z)){ n++; if(ex=="") ex=p.ToString(); } } return n; }
+  void DarkStart(){ int N=Globe.North/32; api.Event.ChunkColumnLoaded+=(c,ch)=>{ if(c.Y>=N&&c.Y<=N+1&&c.X>=Globe.West/32&&c.X<Globe.East/32){ int n=WrongIn(c.X,c.Y,out var e); P($"col {c.X},{c.Y} loaded wrong {n} {e}"); } };
+    api.WorldManager.LoadChunkColumnPriority(0,N-4,Globe.Width/32-1,N+3,new ChunkLoadOptions{KeepLoaded=true,OnLoaded=()=>api.Event.RegisterCallback(_=>{ string row=""; string first=null; for(int cz=N-2;cz<N+3;cz++){ row+="\nz"+cz+": "; for(int cx=0;cx<Globe.Width/32;cx++){ int n=WrongIn(cx,cz,out var e); row+=n+" "; if(first==null&&n>30&&cz==N) first=e; } } P("wrong: "+row); P(MirrorSystem.Instance.Check());
+      if(first!=null){ var q=first.Split(',').Select(s=>int.Parse(s.Trim())).ToArray(); var st=Globe.Steps.Where(s=>s.ToX(q[0])>=0&&s.ToX(q[0])<Globe.Width&&s.ToZ(q[2])>=0).ToArray(); for(int y=q[1]+6;y>q[1]-12;y--){ string s1=y+": "; for(int dx=0;dx<3;dx++){ var b=api.World.BlockAccessor.GetBlock(new BlockPos(q[0]+dx*3,y,q[2],0)); s1+=b.Code.Path+" "+Li(q[0]+dx*3,y,q[2])+" | "; } foreach(var t in st) s1+=" copy "+Li(t.BlockX(q[0],q[2]),y,t.BlockZ(q[0],q[2])); P(s1); } }
+      P("done"); api.Server.ShutDown(); },8000)}); }
+}

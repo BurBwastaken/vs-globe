@@ -1,0 +1,2 @@
+cd /home/user/vs/mod/vsglobe; dotnet build -c Release -p:GameDir=/home/user/vs/srv27 -p:GraphicsDll=/home/user/vs/ref/OpenTK.Graphics.dll 2>&1 | grep -E " error " | sort -u
+cd /home/user/vs/gui; dotnet build -c Release 2>&1 | grep -E " error " | sort -u; ln -sf /lib/x86_64-linux-gnu/libcairo.so.2 bin/Release/net10.0/libcairo-2.so; dotnet bin/Release/net10.0/gui.dll "$@" 2>&1 | grep -v "Cairo\|leaking\|Allocated\|GetStackTrace\|get_StackTrace" | cut -c1-420

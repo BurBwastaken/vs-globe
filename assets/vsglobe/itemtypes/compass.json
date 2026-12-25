@@ -1,0 +1,95 @@
+{
+ "code": "compass",
+ "class": "VsglobeCompass",
+ "shape": {
+  "base": "vsglobe:item/compass"
+ },
+ "maxstacksize": 1,
+ "materialDensity": 3000,
+ "attributes": {
+  "handbook": {
+   "exclude": true
+  },
+  "displaycaseable": true,
+  "shelvable": true
+ },
+ "behaviors": [
+  {
+   "name": "GroundStorable",
+   "properties": {
+    "layout": "Quadrants",
+    "placeRemoveSound": "game:sounds/player/build",
+    "selectionBox": {
+     "x1": 0,
+     "y1": 0,
+     "z1": 0,
+     "x2": 1,
+     "y2": 0.25,
+     "z2": 1
+    },
+    "collisionBox": {
+     "x1": 0,
+     "y1": 0,
+     "z1": 0,
+     "x2": 0,
+     "y2": 0,
+     "z2": 0
+    }
+   }
+  }
+ ],
+ "guiTransform": {
+  "translation": {
+   "x": 0,
+   "y": 0,
+   "z": 0
+  },
+  "rotation": {
+   "x": 130,
+   "y": 168,
+   "z": 0
+  },
+  "origin": {
+   "x": 0.5,
+   "y": 0.06,
+   "z": 0.5
+  },
+  "scale": 2.8
+ },
+ "tpHandTransform": {
+  "translation": {
+   "x": -0.95,
+   "y": -0.11,
+   "z": -0.85
+  },
+  "rotation": {
+   "x": 0,
+   "y": -89,
+   "z": 5
+  },
+  "origin": {
+   "x": 0.5,
+   "y": 0.0625,
+   "z": 0.5
+  },
+  "scale": 0.5
+ },
+ "groundTransform": {
+  "translation": {
+   "x": 0,
+   "y": 0,
+   "z": 0
+  },
+  "rotation": {
+   "x": 0,
+   "y": 0,
+   "z": 0
+  },
+  "origin": {
+   "x": 0.5,
+   "y": 0,
+   "z": 0.5
+  },
+  "scale": 2.5
+ }
+}

@@ -1,0 +1,12 @@
+{
+ "item-compass": "Compass",
+ "itemdesc-compass": "Hold it to see which way is north, also on the polar islands.",
+ "item-sextant": "Sextant",
+ "itemdesc-sextant": "Shows how far north or south you are. Look straight at the sun, or up at the stars at night, and hold <hk>rightmouse</hk>.",
+ "item-chronometer": "Ship's clock",
+ "itemdesc-chronometer": "Keeps the time of home, wherever you are. The difference with the time where you are shows how far east or west you have come.",
+ "block-planetglobe-*": "Globe",
+ "blockdesc-planetglobe-*": "A globe of the planet you are on, with a pin where it stands. Give it a push with <hk>rightmouse</hk>.",
+ "heldhelp-measure": "Measure how far north or south you are",
+ "blockhelp-push": "Give it a push"
+}

@@ -1,0 +1,13 @@
+using System; using System.Reflection; using HarmonyLib; using Vintagestory.API.Common; using Vintagestory.API.Common.Entities; using Vintagestory.API.Datastructures; using Vintagestory.API.MathTools; using VSGlobe;
+/// FAROUT=1: things that fall down far from the corner of the map have to land on the ground
+public partial class T {
+  void Falling(){ try{ var at=api.World.DefaultSpawnPosition.AsBlockPos; P($"start {at.X} {at.Y} {at.Z}"); var (n,through,first)=Drops(at); A(n>100&&through==0,$"dropped {n} times near {at.X}, {at.Z}: went into solid blocks {through} times {first}");
+      var h=new Harmony("vsglobe"); foreach(var t in new[]{typeof(CachedCuboidListFaster),typeof(CachedCuboidList)}) foreach(var m in t.GetMethods()) if(m.Name=="Add") h.Unpatch(m,HarmonyPatchType.All,"vsglobe");
+      var (n2,through2,_)=Drops(at); P($"the game without the fix: {n2} times, into solid blocks {through2} times"); if(at.X>16777216||at.Z>16777216) A(through2>0,"without the fix you do fall through here"); }
+    catch(Exception x){ P("FAIL "+x); } P("done"); api.Server.ShutDown(); }
+  (int,int,string) Drops(BlockPos at){ var r=new Random(4); int n=0,through=0; string first=null; var e=MkP(at.X,at.Y,at.Z); e.CollisionBox=new Cuboidf(-0.3f,0,-0.3f,0.3f,1.85f,0.3f); e.OriginCollisionBox=e.CollisionBox.Clone(); var look=new CollisionTester(); var small=new Cuboidf(-0.28f,0.02f,-0.28f,0.28f,1.8f,0.28f); var test=new CachingCollisionTester(); var to=new Vec3d(); var ba=api.World.BlockAccessor;
+    for(int k=0;k<400;k++){ double x=at.X+r.NextDouble()*120-60,z=at.Z+r.NextDouble()*120-60; int bx=(int)x,bz=(int)z,top=0; bool ok=true; for(int dx=-1;dx<=1;dx++) for(int dz=-1;dz<=1;dz++){ var p=new BlockPos(bx+dx,0,bz+dz,0); int y=ba.GetTerrainMapheightAt(p); p.Y=y; var b=ba.GetBlock(p); ok&=y>5&&b.SideSolid[BlockFacing.UP.Index]; top=Math.Max(top,y); } int low=ba.GetTerrainMapheightAt(new BlockPos(bx,0,bz,0)); if(!ok||low<top-3) continue;
+      e.Pos.SetPos(x,top+4.2,z); e.Pos.Motion.Set(0,0,0); if(look.GetCollidingBlock(ba,small,e.Pos.XYZ,false)!=null) continue; /* in a tree */ double down=0; string inside=null; test.NewTick(e.Pos); for(int t=0;t<200;t++){ down=Math.Max(down-0.02,-0.6); e.Pos.Motion.Set((t/20%2==0?1:-1)*0.07,down,0.02); test.ApplyTerrainCollision(e,e.Pos,1,ref to,0,1); if(e.CollidedVertically) down=0; e.Pos.SetPos(to); if(t%3==0&&inside==null){ var hit=look.GetCollidingBlock(ba,small,e.Pos.XYZ,false); if(hit!=null) inside=$"in {hit.Code.Path} at {e.Pos.X:0.0},{e.Pos.Y:0.00},{e.Pos.Z:0.0}"; } }
+      n++; if(inside!=null){ through++; first??="(first "+inside+")"; } }
+    return (n,through,first); }
+}
