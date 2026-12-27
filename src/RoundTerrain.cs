@@ -52,6 +52,7 @@ public class RoundTerrain : ModSystem
             if (LookForOthers()) return;
             terra = api.ModLoader.GetModSystem<GenTerra>();
             generate = Patches.Need(typeof(GenTerra), "generate").CreateDelegate<Action<IServerChunk[], int, int, bool>>(terra);
+            FindChangedGame();
             columns = (Array)AccessTools.Field(typeof(GenTerra), "columnResults").GetValue(terra);
             var type = columns.GetType().GetElementType();
             solidField = AccessTools.Field(type, "ColumnBlockSolidities");
@@ -139,9 +140,41 @@ public class RoundTerrain : ModSystem
         return ReadColumns();
     }
 
+    /// <summary>
+    /// Optimum, a changed version of the game, keeps the shaped ground somewhere else: per thread, and as numbers of 64 bits. Null in the
+    /// game itself.
+    /// </summary>
+    Func<(ulong[][] Solid, int[] Water)> changedGame;
+
+    void FindChangedGame()
+    {
+        changedGame = null;
+        if (AccessTools.DeclaredField(typeof(GenTerra), "optimumWorkspaces") is not { } spaces) return;
+        var value = AccessTools.PropertyGetter(spaces.FieldType, "Value");
+        FieldInfo solid = AccessTools.Field(value.ReturnType, "ColumnBlockSolidities"), water = AccessTools.Field(value.ReturnType, "WaterBlockIds");
+        if (solid?.FieldType != typeof(ulong[][]) || water?.FieldType != typeof(int[])) throw new MissingFieldException("vsglobe: this version of Optimum shapes land in a way VS Globe does not know");
+        changedGame = () =>
+        {
+            object space = value.Invoke(spaces.GetValue(terra), null);
+            return ((ulong[][])solid.GetValue(space), (int[])water.GetValue(space));
+        };
+    }
+
     (BitArray Solid, int Water)[] ReadColumns()
     {
         var result = new (BitArray, int)[1024];
+        if (changedGame != null)
+        {
+            var (solid, water) = changedGame();
+            var bits = new int[solid[0].Length * 2];
+            for (int i = 0; i < 1024; i++)
+            {
+                if (!FarSketch.IsSeen(i)) continue;
+                Buffer.BlockCopy(solid[i], 0, bits, 0, bits.Length * 4);
+                result[i] = (new BitArray(bits), water[i]);
+            }
+            return result;
+        }
         for (int i = 0; i < 1024; i++)
         {
             if (!FarSketch.IsSeen(i)) continue;

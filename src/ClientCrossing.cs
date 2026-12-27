@@ -42,7 +42,14 @@ public class ClientCrossing : ModSystem, IRenderer
         SeamEntities.StartClient(api);
         GlobeMap.StartClient(api);
         TimeZones.StartClient(api);
-        Patches.Acquire(api.Logger, client: true);
+        try { Patches.Acquire(api.Logger, client: true); }
+        catch
+        {
+            Patches.Release();
+            // In a world of your own the server says it too
+            api.Event.LevelFinalize += () => { if (!MirrorSystem.toldInGame) api.ShowChatMessage(MirrorSystem.NotStarted + "client-main.log, look for \"vsglobe\"."); };
+            throw;
+        }
         ReadConfig();
         api.Event.BlockTexturesLoaded += ReadConfig;
         api.Event.LevelFinalize += ReadConfig;

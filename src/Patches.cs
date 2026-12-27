@@ -85,8 +85,24 @@ public static class Patches
 
     internal static MethodInfo Need(Type type, string name, params Type[] args)
     {
-        var method = args.Length == 0 ? AccessTools.DeclaredMethod(type, name) : AccessTools.DeclaredMethod(type, name, args);
+        var method = args.Length == 0 ? OnlyOne(type, name) : AccessTools.DeclaredMethod(type, name, args);
         return method ?? throw new MissingMethodException(type?.FullName, name);
+    }
+
+    /// <summary>
+    /// Changed versions of the game, such as Optimum, can have more methods with the same name, and then the search for a name alone fails.
+    /// The game's own one is the one with the fewest parameters that the others start with.
+    /// </summary>
+    static MethodInfo OnlyOne(Type type, string name)
+    {
+        try { return AccessTools.DeclaredMethod(type, name); }
+        catch (AmbiguousMatchException)
+        {
+            MethodInfo best = null;
+            foreach (var method in type.GetMethods(AccessTools.allDeclared))
+                if (method.Name == name && !method.ContainsGenericParameters && (best == null || method.GetParameters().Length < best.GetParameters().Length)) best = method;
+            return best;
+        }
     }
 
     static void Apply()

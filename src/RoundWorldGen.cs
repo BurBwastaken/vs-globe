@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using HarmonyLib;
 using Vintagestory.API.Common;
 using Vintagestory.API.MathTools;
@@ -19,7 +20,16 @@ namespace VSGlobe;
 /// </summary>
 public static class RoundWorldGen
 {
-    static readonly AccessTools.FieldRef<GenPartial, LCGRandom> ChunkRand = AccessTools.FieldRefAccess<GenPartial, LCGRandom>("chunkRand");
+    static readonly AccessTools.FieldRef<GenPartial, LCGRandom> GameRand = AccessTools.FieldRefAccess<GenPartial, LCGRandom>("chunkRand");
+    /// <summary>Optimum, a changed version of the game, has one of these for each thread.</summary>
+    static readonly FieldInfo ThreadRand = AccessTools.DeclaredField(typeof(GenPartial), "chunkRandThreadLocal");
+
+    static void InitRand(GenPartial cave, int x, int z)
+    {
+        GameRand(cave)?.InitPositionSeed(x, z);
+        if (ThreadRand?.GetValue(cave) is ThreadLocal<LCGRandom> own) own.Value.InitPositionSeed(x, z);
+    }
+
     static readonly ConditionalWeakTable<WorldGenStructure, object> Sizes = new();
 
     static bool NewTerrain => Globe.Enabled && Globe.TerrainVersion >= 2;
@@ -77,7 +87,7 @@ public static class RoundWorldGen
     {
         if (!NewTerrain) return;
         int real = Globe.LidAt(chunkZ * 32) != 0 ? chunkX + __3 : RealChunk(chunkX + __3);
-        if (real != chunkX + __3) ChunkRand(__instance).InitPositionSeed(real, chunkZ + __4);
+        if (real != chunkX + __3) InitRand(__instance, real, chunkZ + __4);
     }
 
     static IEnumerable<CodeInstruction> SameCaveTranspiler(IEnumerable<CodeInstruction> code) => Patches.Swap(code,
@@ -106,7 +116,7 @@ public static class RoundWorldGen
         var step = Globe.HomeStep((chunkX + __3) * 32 + 16, beginZ + 16);
         var home = (X: step.ChunkX(chunkX + __3, chunkZ + __4), Z: step.ChunkZ(chunkX + __3, chunkZ + __4));
         turnedCave = home;
-        ChunkRand(__instance).InitPositionSeed(home.X, home.Z);
+        InitRand(__instance, home.X, home.Z);
         (__3, __4) = (-__3, -__4);
     }
 

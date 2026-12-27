@@ -185,7 +185,9 @@ public class FarSketch : ModSystem
         harmony.Patch(Patches.Need(Supply, "OnSeparateThreadTick"), postfix: new HarmonyMethod(typeof(FarSketch), nameof(AfterTick)));
         harmony.Patch(RoundTerrain.ColumnMethod(), prefix: new HarmonyMethod(typeof(FarSketch), RoundTerrain.ColumnMethod().ReturnType == typeof(void) ? nameof(OnlyWhatIsSeen) : nameof(OnlyWhatIsSeenHandedOn)));
         harmony.Patch(Patches.Need(Supply, "PauseWorldgenThreadIfRequired"), prefix: new HarmonyMethod(typeof(FarSketch), nameof(WaitAtGate)));
-        harmony.Patch(Patches.Need(Supply, "PopulateChunk"), postfix: new HarmonyMethod(typeof(FarSketch), nameof(MadeRealLand)));
+        // A changed version of the game can have more than one of these
+        foreach (var make in Supply.GetMethods(AccessTools.allDeclared))
+            if (make.Name == "PopulateChunk" && !make.ContainsGenericParameters) harmony.Patch(make, postfix: new HarmonyMethod(typeof(FarSketch), nameof(MadeRealLand)));
     }
 
     /// <summary>Which columns of blocks are looked at while a sketch is made. Null while the game makes real land.</summary>

@@ -64,6 +64,9 @@ public class MirrorSystem : ModSystem
     static readonly string[] NeedsSizeEarly = { "riveratlas" };
     bool chosenEarly, cancelled;
 
+    internal const string NotStarted = "VS Globe could not start with this version of the game, so this world is not a globe. The reason is in ";
+    internal static bool toldInGame;
+
     public override void Start(ICoreAPI api)
     {
         if (api is not ICoreServerAPI here || !NeedsSizeEarly.Any(api.ModLoader.IsModEnabled)) return;
@@ -79,7 +82,16 @@ public class MirrorSystem : ModSystem
     {
         sapi = api;
         server = (ServerMain)api.World;
-        Patches.Acquire(api.Logger, client: false);
+        toldInGame = false;
+        try { Patches.Acquire(api.Logger, client: false); }
+        catch
+        {
+            // Without this it is just a flat world, and nobody knows why. The error itself goes to the log
+            Patches.Release();
+            toldInGame = true;
+            api.Event.PlayerNowPlaying += player => player.SendMessage(Vintagestory.API.Config.GlobalConstants.GeneralChatGroup, NotStarted + "server-main.log, look for \"vsglobe\".", EnumChatType.Notification);
+            throw;
+        }
         if (!chosenEarly) ChooseWorld();
         if (!cancelled) SetUp();
     }
